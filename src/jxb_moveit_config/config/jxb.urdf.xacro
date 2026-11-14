@@ -1,0 +1,4 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="jxb">
+  <xacro:include filename="$(find jxb_description)/urdf/jxb.urdf.xacro"/>
+</robot>

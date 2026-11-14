@@ -1,0 +1,8 @@
+arm:
+  kinematics_solver: trac_ik_kinematics/TRAC_IKKinematicsPlugin
+  kinematics_solver_timeout: 0.25
+  kinematics_solver_attempts: 3
+  kinematics_solver_search_resolution: 0.005
+  solve_type: Distance
+  # CAN 规划要位置和姿态一起满足。
+  position_only_ik: false

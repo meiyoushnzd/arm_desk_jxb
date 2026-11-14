@@ -1,0 +1,22 @@
+# tool0 相对 base_link。位置单位米。
+# use_quaternion 为 false 时，姿态是绕固定轴 X、Y、Z 的转角，单位弧度。
+float64 x
+float64 y
+float64 z
+float64 roll
+float64 pitch
+float64 yaw
+bool use_quaternion
+float64 qx
+float64 qy
+float64 qz
+float64 qw
+bool send
+---
+bool success
+bool planned
+bool sent
+float64[6] joint_rad
+float64[6] joint_deg
+int16[6] joint_centi_deg
+string message

@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>jxb_can</name>
+  <version>0.2.0</version>
+  <description>给定位姿，用 MoveIt 2 规划六轴角度，并按协议经 CAN 下发。</description>
+  <maintainer email="li@example.com">li</maintainer>
+  <license>BSD</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <build_depend>rosidl_default_generators</build_depend>
+  <exec_depend>rosidl_default_runtime</exec_depend>
+  <member_of_group>rosidl_interface_packages</member_of_group>
+
+  <depend>std_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>shape_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>trajectory_msgs</depend>
+  <depend>moveit_msgs</depend>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>tf_transformations</exec_depend>
+  <exec_depend>kdl_parser_py</exec_depend>
+  <exec_depend>urdfdom_py</exec_depend>
+  <exec_depend>jxb_description</exec_depend>
+  <exec_depend>jxb_moveit_config</exec_depend>
+  <exec_depend>moveit_configs_utils</exec_depend>
+  <exec_depend>moveit_ros_move_group</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>xacro</exec_depend>
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>rviz2</exec_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

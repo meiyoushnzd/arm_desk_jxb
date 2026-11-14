@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!--
+    运动学仿真：关重力，关节锁在位置指令上。
+    质量和惯性留在 URDF 里，供以后力矩控制使用。
+    仿真器是 gz-sim（ROS 2 Lyrical 配对的 Gazebo），插件是 gz_ros2_control。
+  -->
+  <xacro:macro name="gz_link" params="name">
+    <gazebo reference="${name}">
+      <gravity>false</gravity>
+    </gazebo>
+  </xacro:macro>
+
+  <xacro:gz_link name="base_link"/>
+  <xacro:gz_link name="link1"/>
+  <xacro:gz_link name="link2"/>
+  <xacro:gz_link name="link3"/>
+  <xacro:gz_link name="link4"/>
+  <xacro:gz_link name="link5"/>
+  <xacro:gz_link name="link6"/>
+  <xacro:gz_link name="tool0"/>
+
+  <xacro:if value="$(arg use_gazebo)">
+    <gazebo>
+      <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+        <parameters>$(find jxb_description)/config/ros2_controllers.yaml</parameters>
+      </plugin>
+    </gazebo>
+  </xacro:if>
+</robot>

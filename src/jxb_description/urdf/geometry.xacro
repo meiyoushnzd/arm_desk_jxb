@@ -1,0 +1,55 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!--
+    Placeholder geometry: meters, kilograms, radians.
+    Change the numbers here when real measurements are available.
+    Zero pose: the SolidWorks assembly, as exported.
+    xacro already defines pi. Do not redefine it.
+    Keep this file ASCII so the URDF stays easy to diff.
+  -->
+  <xacro:property name="base_length" value="0.35"/>
+  <xacro:property name="base_width" value="0.3"/>
+  <xacro:property name="base_height" value="0.071"/>
+  <xacro:property name="shoulder_height" value="0.071"/>
+  <xacro:property name="shoulder_radius" value="0.096"/>
+  <xacro:property name="upper_arm_length" value="0.22"/>
+  <xacro:property name="forearm_length" value="0.22"/>
+  <xacro:property name="wrist1_length" value="0.22"/>
+  <xacro:property name="wrist2_length" value="0.132"/>
+  <xacro:property name="flange_length" value="0.001"/>
+  <xacro:property name="arm_radius" value="0.050"/>
+  <xacro:property name="wrist_radius" value="0.045"/>
+  <xacro:property name="joint_ball" value="0.071"/>
+
+  <xacro:property name="m_base" value="2.0"/>
+  <xacro:property name="m_link1" value="1.0"/>
+  <xacro:property name="m_link2" value="1.2"/>
+  <xacro:property name="m_link3" value="0.8"/>
+  <xacro:property name="m_link4" value="0.30"/>
+  <xacro:property name="m_link5" value="0.25"/>
+  <xacro:property name="m_link6" value="0.20"/>
+  <xacro:property name="m_tool" value="0.05"/>
+
+  <xacro:property name="joint_effort" value="30"/>
+  <xacro:property name="joint_velocity" value="1.5"/>
+
+  <!--
+    Limits are on the URDF joint axes.
+    User envelopes, degrees: j1 -53..53, j2 30..81, j3 -98..21,
+    j4 -34..49, j5 -53..53, j6 -91..91.
+    joint_sign 1,-1,1,-1,1,-1 flips j2 and j4 onto these URDF limits.
+    j6 is symmetric, so the sign does not change its limits.
+  -->
+  <xacro:property name="j1_lower" value="${-53*pi/180}"/>
+  <xacro:property name="j1_upper" value="${53*pi/180}"/>
+  <xacro:property name="j2_lower" value="${-81*pi/180}"/>
+  <xacro:property name="j2_upper" value="${-30*pi/180}"/>
+  <xacro:property name="j3_lower" value="${-98*pi/180}"/>
+  <xacro:property name="j3_upper" value="${21*pi/180}"/>
+  <xacro:property name="j4_lower" value="${-49*pi/180}"/>
+  <xacro:property name="j4_upper" value="${34*pi/180}"/>
+  <xacro:property name="j5_lower" value="${-53*pi/180}"/>
+  <xacro:property name="j5_upper" value="${53*pi/180}"/>
+  <xacro:property name="j6_lower" value="${-91*pi/180}"/>
+  <xacro:property name="j6_upper" value="${91*pi/180}"/>
+</robot>

@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<robot name="jxb" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <!--
+    use_gazebo:=true 时展开 gz-sim 插件，硬件接口换成 GazeboSimSystem。
+    只看模型和 MoveIt 演示时保持默认：mock_components/GenericSystem。
+  -->
+  <xacro:arg name="use_gazebo" default="false"/>
+  <xacro:arg name="ros2_control_hardware_plugin" default="mock_components/GenericSystem"/>
+
+  <xacro:include filename="$(find jxb_description)/urdf/geometry.xacro"/>
+  <xacro:include filename="$(find jxb_description)/urdf/arm.xacro"/>
+  <xacro:include filename="$(find jxb_description)/urdf/ros2_control.xacro"/>
+  <xacro:include filename="$(find jxb_description)/urdf/gazebo.xacro"/>
+</robot>
