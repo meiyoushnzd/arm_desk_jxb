@@ -1,64 +1,51 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
-  <!-- Cylinder axis along link X, center of mass at mid-length. -->
-  <xacro:macro name="inertia_x" params="mass length radius">
+  <!--
+    Geometry and joint frames come from the SolidWorks export of 桌面机械臂-V2.1.
+    desktop_arm.urdf supplies the assembled origins. desktop_arm_preview.urdf
+    supplies the six revolute axes. Link names stay link1..link6.
+    Angle 0 is the pose the arm can actually hold: the joint3 and joint4 links
+    are straight, and that line is perpendicular to the joint1–joint2 column.
+    Relative to the SolidWorks assembly this is joint3 +55.612 deg and
+    joint4 +6.15 deg, baked into those origins as a rotation about each axis.
+    Masses are still placeholders: the export has no inertia.
+  -->
+  <xacro:macro name="inertia_origin" params="mass">
     <inertial>
-      <origin xyz="${length / 2} 0 0" rpy="0 0 0"/>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
       <mass value="${mass}"/>
-      <inertia
-        ixx="${0.5 * mass * radius * radius}"
-        ixy="0" ixz="0"
-        iyy="${mass * (3 * radius * radius + length * length) / 12}"
-        iyz="0"
-        izz="${mass * (3 * radius * radius + length * length) / 12}"/>
+      <inertia ixx="1e-3" ixy="0" ixz="0" iyy="1e-3" iyz="0" izz="1e-3"/>
     </inertial>
   </xacro:macro>
 
-  <!-- Box aligned with the link axes. Link origin is the bottom center. -->
-  <xacro:macro name="inertia_box" params="mass length width height">
-    <inertial>
-      <origin xyz="0 0 ${height / 2}" rpy="0 0 0"/>
-      <mass value="${mass}"/>
-      <inertia
-        ixx="${mass * (width * width + height * height) / 12}"
-        ixy="0" ixz="0"
-        iyy="${mass * (length * length + height * height) / 12}"
-        iyz="0"
-        izz="${mass * (length * length + width * width) / 12}"/>
-    </inertial>
+  <xacro:macro name="mesh_link" params="visual collision color rpy:='0 0 0'">
+    <visual>
+      <origin xyz="0 0 0" rpy="${rpy}"/>
+      <geometry>
+        <mesh filename="package://jxb_description/meshes/visual/${visual}"/>
+      </geometry>
+      <material name="${color}"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="${rpy}"/>
+      <geometry>
+        <mesh filename="package://jxb_description/meshes/collision/${collision}"/>
+      </geometry>
+    </collision>
   </xacro:macro>
 
-  <!-- Cylinder axis along link Z, center of mass at mid-height. -->
-  <xacro:macro name="inertia_z" params="mass length radius">
-    <inertial>
-      <origin xyz="0 0 ${length / 2}" rpy="0 0 0"/>
-      <mass value="${mass}"/>
-      <inertia
-        ixx="${mass * (3 * radius * radius + length * length) / 12}"
-        ixy="0" ixz="0"
-        iyy="${mass * (3 * radius * radius + length * length) / 12}"
-        iyz="0"
-        izz="${0.5 * mass * radius * radius}"/>
-    </inertial>
-  </xacro:macro>
-
-  <!-- One color per rigid piece, base then joint1..joint6. -->
-  <material name="color_base"><color rgba="0.62 0.64 0.66 1"/></material>
-  <material name="color_link1"><color rgba="0.86 0.22 0.18 1"/></material>
-  <material name="color_link2"><color rgba="0.95 0.50 0.12 1"/></material>
-  <material name="color_link3"><color rgba="0.92 0.78 0.12 1"/></material>
-  <material name="color_link4"><color rgba="0.18 0.68 0.32 1"/></material>
-  <material name="color_link5"><color rgba="0.18 0.42 0.88 1"/></material>
-  <material name="color_link6"><color rgba="0.58 0.28 0.78 1"/></material>
+  <material name="color_base"><color rgba="0.23 0.28 0.34 1"/></material>
+  <material name="color_link1"><color rgba="0.29 0.43 0.56 1"/></material>
+  <material name="color_link2"><color rgba="0.23 0.49 0.64 1"/></material>
+  <material name="color_link3"><color rgba="0.18 0.63 0.68 1"/></material>
+  <material name="color_link4"><color rgba="0.88 0.55 0.22 1"/></material>
+  <material name="color_link5"><color rgba="0.88 0.39 0.21 1"/></material>
+  <material name="color_link6"><color rgba="0.68 0.72 0.76 1"/></material>
+  <material name="color_payload"><color rgba="0.29 0.33 0.39 1"/></material>
 
   <!-- Empty root. KDL rejects a root link that carries inertia. -->
   <link name="world"/>
 
-  <!--
-    SolidWorks assembly, split into rigid pieces.
-    Joint angle 0 is the exported pose. Mesh vertices are in each link frame.
-    From the base upward: joint1 yaw, then joint2..joint4 pitch, joint5 wrist, joint6 plate.
-  -->
   <joint name="base_fixed" type="fixed">
     <parent link="world"/>
     <child link="base_link"/>
@@ -66,167 +53,121 @@
   </joint>
 
   <link name="base_link">
-    <visual>
-      <geometry>
-        <mesh filename="package://jxb_description/meshes/link_base.stl"/>
-      </geometry>
-      <material name="color_base"/>
-    </visual>
-    <collision>
-      <geometry>
-        <mesh filename="package://jxb_description/meshes/link_base.stl"/>
-      </geometry>
-    </collision>
-    <xacro:inertia_box mass="${m_base}" length="${base_length}" width="${base_width}" height="${base_height}"/>
+    <xacro:mesh_link visual="base_link.stl" collision="base_link.stl" color="color_base"/>
+    <xacro:inertia_origin mass="${m_base}"/>
   </link>
 
-  <!-- joint1 base yaw. Positive angle turns the arm to the right. -->
+  <!--
+    Mesh stays in the SolidWorks orientation. Yaw so +Y is parallel to the
+    joint2 motor axis (-0.24585426787, 0.969306803324, 0). Z is unchanged.
+  -->
   <link name="link1">
-    <visual>
-      <geometry>
-        <mesh filename="package://jxb_description/meshes/link1.stl"/>
-      </geometry>
-      <material name="color_link1"/>
-    </visual>
-    <collision>
-      <geometry>
-        <mesh filename="package://jxb_description/meshes/link1.stl"/>
-      </geometry>
-    </collision>
-    <xacro:inertia_z mass="${m_link1}" length="${shoulder_height}" radius="${shoulder_radius}"/>
+    <xacro:mesh_link visual="link1.stl" collision="link1.stl" color="color_link1" rpy="0 0 -0.248400912514"/>
+    <xacro:inertia_origin mass="${m_link1}"/>
   </link>
   <joint name="joint1" type="revolute">
     <parent link="base_link"/>
     <child link="link1"/>
-    <origin xyz="0.023 0.005 0.065" rpy="0 0 0"/>
-    <axis xyz="0 0 -1"/>
+    <origin xyz="0 0 0.107" rpy="${joint_zero_rpy('0 0 0.248400912514', 0, 0, j1_sign, j1_zero_deg)}"/>
+    <axis xyz="0 0 ${j1_sign}"/>
     <limit lower="${j1_lower}" upper="${j1_upper}" effort="${joint_effort}" velocity="${joint_velocity}"/>
     <dynamics damping="0.5" friction="0.1"/>
   </joint>
 
-  <!-- joint2 pitch about the center of the round face. The face and the rod stay one piece. -->
+  <!-- Mesh stays in the SolidWorks orientation. +Y matches link1, on the motor axis. -->
   <link name="link2">
-    <visual>
-      <geometry>
-        <mesh filename="package://jxb_description/meshes/link2.stl"/>
-      </geometry>
-      <material name="color_link2"/>
-    </visual>
-    <collision>
-      <geometry>
-        <mesh filename="package://jxb_description/meshes/link2.stl"/>
-      </geometry>
-    </collision>
-    <xacro:inertia_x mass="${m_link2}" length="${upper_arm_length}" radius="${arm_radius}"/>
+    <xacro:mesh_link visual="link2.stl" collision="link2.stl" color="color_link2" rpy="0 0 -0.248400912514"/>
+    <xacro:inertia_origin mass="${m_link2}"/>
   </link>
   <joint name="joint2" type="revolute">
     <parent link="link1"/>
     <child link="link2"/>
-    <origin xyz="-0.0285 -0.0191 0.1290" rpy="0 0 0"/>
-    <axis xyz="-0.857 -0.515 -0.010"/>
+    <origin xyz="0 0 0.088" rpy="${joint_zero_rpy('0 0 0', 0, j2_sign, 0, j2_zero_deg)}"/>
+    <axis xyz="0 ${j2_sign} 0"/>
     <limit lower="${j2_lower}" upper="${j2_upper}" effort="${joint_effort}" velocity="${joint_velocity}"/>
     <dynamics damping="0.5" friction="0.1"/>
   </joint>
 
-  <!-- joint3 second pitch. Positive angle raises the next link. -->
+  <!--
+    Mesh stays in the SolidWorks orientation. The link frame is yawed so +Y
+    lies on the exported motor axis (-0.24585426787, 0.969306803324, 0).
+  -->
   <link name="link3">
-    <visual>
-      <geometry>
-        <mesh filename="package://jxb_description/meshes/link3.stl"/>
-      </geometry>
-      <material name="color_link3"/>
-    </visual>
-    <collision>
-      <geometry>
-        <mesh filename="package://jxb_description/meshes/link3.stl"/>
-      </geometry>
-    </collision>
-    <xacro:inertia_x mass="${m_link3}" length="${forearm_length}" radius="${arm_radius}"/>
+    <xacro:mesh_link visual="link3.stl" collision="link3.stl" color="color_link3" rpy="0 0 -0.248400912514"/>
+    <xacro:inertia_origin mass="${m_link3}"/>
   </link>
   <joint name="joint3" type="revolute">
     <parent link="link2"/>
     <child link="link3"/>
-    <origin xyz="0.0590 0.0041 0.2230" rpy="0 0 0"/>
-    <axis xyz="0.857 0.515 0.010"/>
+    <origin xyz="0.0382025990855 0.004 0.216657705663" rpy="${joint_zero_rpy('0 0.970614779749 0', 0, j3_sign, 0, j3_zero_deg)}"/>
+    <axis xyz="0 ${j3_sign} 0"/>
     <limit lower="${j3_lower}" upper="${j3_upper}" effort="${joint_effort}" velocity="${joint_velocity}"/>
     <dynamics damping="0.5" friction="0.1"/>
   </joint>
 
-  <!-- joint4 third pitch. Positive angle raises the tool. -->
+  <!--
+    Mesh stays in the SolidWorks orientation. Positive axis is opposite the
+    old +Y, so this yaw puts +Y on (0.24585426787, -0.969306803324, 0).
+  -->
   <link name="link4">
-    <visual>
-      <geometry>
-        <mesh filename="package://jxb_description/meshes/link4.stl"/>
-      </geometry>
-      <material name="color_link4"/>
-    </visual>
-    <collision>
-      <geometry>
-        <mesh filename="package://jxb_description/meshes/link4.stl"/>
-      </geometry>
-    </collision>
-    <xacro:inertia_x mass="${m_link4}" length="${wrist1_length}" radius="${wrist_radius}"/>
+    <xacro:mesh_link visual="link4.stl" collision="link4.stl" color="color_link4" rpy="0 0 2.893191741076"/>
+    <xacro:inertia_origin mass="${m_link4}"/>
   </link>
   <joint name="joint4" type="revolute">
     <parent link="link3"/>
     <child link="link4"/>
-    <origin xyz="-0.1645 0.160 0.059" rpy="0 0 0"/>
-    <axis xyz="0.857 0.515 0.010"/>
+    <origin xyz="0.124254307055 0 0.181551279748" rpy="${joint_zero_rpy('0 0.107337747732 3.141592653590', 0, j4_sign, 0, j4_zero_deg)}"/>
+    <axis xyz="0 ${j4_sign} 0"/>
     <limit lower="${j4_lower}" upper="${j4_upper}" effort="${joint_effort}" velocity="${joint_velocity}"/>
     <dynamics damping="0.2" friction="0.05"/>
   </joint>
 
-  <!-- joint5 axis is vertical through the wrist cylinder, not the plate spin. -->
+  <!--
+    Mesh stays in the SolidWorks orientation. The link frame is tilted so +Z
+    lies on the exported motor axis (-0.734436416179, -0.186281914846, 0.652611828572).
+  -->
   <link name="link5">
-    <visual>
-      <geometry>
-        <mesh filename="package://jxb_description/meshes/link5.stl"/>
-      </geometry>
-      <material name="color_link5"/>
-    </visual>
-    <collision>
-      <geometry>
-        <mesh filename="package://jxb_description/meshes/link5.stl"/>
-      </geometry>
-    </collision>
-    <inertial>
-      <mass value="${m_link5}"/>
-      <inertia ixx="1e-4" ixy="0" ixz="0" iyy="1e-4" iyz="0" izz="1e-4"/>
-    </inertial>
+    <xacro:mesh_link visual="link5.stl" collision="link5.stl" color="color_link5" rpy="-0.278046614681 0.824835892662 -0.122285090143"/>
+    <xacro:inertia_origin mass="${m_link5}"/>
   </link>
   <joint name="joint5" type="revolute">
     <parent link="link4"/>
     <child link="link5"/>
-    <origin xyz="-0.0327 0.1003 0.0478" rpy="0 0 0"/>
-    <axis xyz="0.200 -0.361 0.911"/>
+    <origin xyz="-0.085765915162 0 0.10034170517" rpy="${joint_zero_rpy('0.278046614681 -0.824835892662 2.770906650933', 0, 0, j5_sign, j5_zero_deg)}"/>
+    <axis xyz="0 0 ${j5_sign}"/>
     <limit lower="${j5_lower}" upper="${j5_upper}" effort="${joint_effort}" velocity="${joint_velocity}"/>
     <dynamics damping="0.2" friction="0.05"/>
   </joint>
 
-  <!-- joint6 spins the end plate. -->
+  <!--
+    Mesh stays in the SolidWorks orientation. The link frame is turned so +X
+    lies on the exported motor axis (-0.165324304743, 0.981732748609, 0.0941736936179).
+  -->
   <link name="link6">
-    <visual>
-      <geometry>
-        <mesh filename="package://jxb_description/meshes/link6.stl"/>
-      </geometry>
-      <material name="color_link6"/>
-    </visual>
-    <collision>
-      <geometry>
-        <mesh filename="package://jxb_description/meshes/link6.stl"/>
-      </geometry>
-    </collision>
-    <xacro:inertia_x mass="${m_link6}" length="${flange_length}" radius="${wrist_radius}"/>
+    <xacro:mesh_link visual="link6.stl" collision="link6.stl" color="color_link6" rpy="-0.111490950870 0.094313451565 -1.737631520234"/>
+    <xacro:inertia_origin mass="${m_link6}"/>
   </link>
   <joint name="joint6" type="revolute">
     <parent link="link5"/>
     <child link="link6"/>
-    <origin xyz="-0.0843 -0.0563 0.0062" rpy="0 0 0"/>
-    <axis xyz="0.897 0.601 0.055"/>
+    <origin xyz="-0.013581988148 0.109158277735 0.0015" rpy="${joint_zero_rpy('0.744427594985 0 1.694584851799', j6_sign, 0, 0, j6_zero_deg)}"/>
+    <axis xyz="${j6_sign} 0 0"/>
     <limit lower="${j6_lower}" upper="${j6_upper}" effort="${joint_effort}" velocity="${joint_velocity}"/>
     <dynamics damping="0.2" friction="0.05"/>
   </joint>
 
+  <!-- Frame matches link6. Mesh keeps the exported pose. -->
+  <link name="display_payload_link">
+    <xacro:mesh_link visual="display_payload_link.stl" collision="display_payload_link.stl" color="color_payload" rpy="-0.111490950870 0.094313451565 -1.737631520234"/>
+    <xacro:inertia_origin mass="${m_payload}"/>
+  </link>
+  <joint name="payload_fixed" type="fixed">
+    <parent link="link6"/>
+    <child link="display_payload_link"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+
+  <!-- Same frame as link6. Not a calibrated tool center. -->
   <link name="tool0">
     <inertial>
       <mass value="${m_tool}"/>
@@ -236,6 +177,6 @@
   <joint name="tool0_fixed" type="fixed">
     <parent link="link6"/>
     <child link="tool0"/>
-    <origin xyz="-0.015 -0.011 0" rpy="0 0 0"/>
+    <origin xyz="0 0 0" rpy="0 0 0"/>
   </joint>
 </robot>

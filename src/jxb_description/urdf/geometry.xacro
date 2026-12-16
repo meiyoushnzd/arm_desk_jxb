@@ -1,26 +1,10 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
   <!--
-    Placeholder geometry: meters, kilograms, radians.
-    Change the numbers here when real measurements are available.
-    Zero pose: the SolidWorks assembly, as exported.
+    Masses and travel limits. Joint origins and axes are in arm.xacro.
+    The SolidWorks export has no mass, so these kilograms stay placeholders.
     xacro already defines pi. Do not redefine it.
-    Keep this file ASCII so the URDF stays easy to diff.
   -->
-  <xacro:property name="base_length" value="0.35"/>
-  <xacro:property name="base_width" value="0.3"/>
-  <xacro:property name="base_height" value="0.071"/>
-  <xacro:property name="shoulder_height" value="0.071"/>
-  <xacro:property name="shoulder_radius" value="0.096"/>
-  <xacro:property name="upper_arm_length" value="0.22"/>
-  <xacro:property name="forearm_length" value="0.22"/>
-  <xacro:property name="wrist1_length" value="0.22"/>
-  <xacro:property name="wrist2_length" value="0.132"/>
-  <xacro:property name="flange_length" value="0.001"/>
-  <xacro:property name="arm_radius" value="0.050"/>
-  <xacro:property name="wrist_radius" value="0.045"/>
-  <xacro:property name="joint_ball" value="0.071"/>
-
   <xacro:property name="m_base" value="2.0"/>
   <xacro:property name="m_link1" value="1.0"/>
   <xacro:property name="m_link2" value="1.2"/>
@@ -28,28 +12,88 @@
   <xacro:property name="m_link4" value="0.30"/>
   <xacro:property name="m_link5" value="0.25"/>
   <xacro:property name="m_link6" value="0.20"/>
+  <xacro:property name="m_payload" value="0.30"/>
   <xacro:property name="m_tool" value="0.05"/>
 
   <xacro:property name="joint_effort" value="30"/>
   <xacro:property name="joint_velocity" value="1.5"/>
 
   <!--
-    Limits are on the URDF joint axes.
-    User envelopes, degrees: j1 -53..53, j2 30..81, j3 -98..21,
-    j4 -34..49, j5 -53..53, j6 -91..91.
-    joint_sign 1,-1,1,-1,1,-1 flips j2 and j4 onto these URDF limits.
-    j6 is symmetric, so the sign does not change its limits.
+    每个轴改这四项，单位是度。RViz 里的关节角和这里一致。
+    sign：+1 正转沿箭头，-1 则把转轴反过来。
+    zero：关节角 0° 相对照片姿态、沿箭头转过的角度。正数让零位朝正方向转。
+    改完重新加载模型。零位要落在 lower 和 upper 之间，挡块相对照片的位置不变。
+    lower、upper：沿箭头量的行程。轴 2、轴 4 的机械上沿是 0°，轴 3 的机械下沿是 0°，
+    各向外放了 1°，避免零位贴在挡块上时被限位卡掉。
+    从机械臂后方看，箭头是：轴 1 向左，轴 2 向上，轴 3 向上，轴 4 向下，轴 5 向右，轴 6 顺时针。
   -->
-  <xacro:property name="j1_lower" value="${-53*pi/180}"/>
-  <xacro:property name="j1_upper" value="${53*pi/180}"/>
-  <xacro:property name="j2_lower" value="${-81*pi/180}"/>
-  <xacro:property name="j2_upper" value="${-30*pi/180}"/>
-  <xacro:property name="j3_lower" value="${-98*pi/180}"/>
-  <xacro:property name="j3_upper" value="${21*pi/180}"/>
-  <xacro:property name="j4_lower" value="${-49*pi/180}"/>
-  <xacro:property name="j4_upper" value="${34*pi/180}"/>
-  <xacro:property name="j5_lower" value="${-53*pi/180}"/>
-  <xacro:property name="j5_upper" value="${53*pi/180}"/>
-  <xacro:property name="j6_lower" value="${-91*pi/180}"/>
-  <xacro:property name="j6_upper" value="${91*pi/180}"/>
+  <xacro:property name="j1_sign" value="1"/>
+  <xacro:property name="j1_zero_deg" value="0"/>
+  <xacro:property name="j1_lower_deg" value="-70"/>
+  <xacro:property name="j1_upper_deg" value="70"/>
+
+  <xacro:property name="j2_sign" value="1"/>
+  <xacro:property name="j2_zero_deg" value="80"/>
+  <xacro:property name="j2_lower_deg" value="-90"/>
+  <xacro:property name="j2_upper_deg" value="90"/>
+
+  <xacro:property name="j3_sign" value="1"/>
+  <xacro:property name="j3_zero_deg" value="-171"/>
+  <xacro:property name="j3_lower_deg" value="-171"/>
+  <xacro:property name="j3_upper_deg" value="-31"/>
+
+  <xacro:property name="j4_sign" value="1"/>
+  <xacro:property name="j4_zero_deg" value="90"/>
+  <xacro:property name="j4_lower_deg" value="-90"/>
+  <xacro:property name="j4_upper_deg" value="102"/>
+
+  <xacro:property name="j5_sign" value="1"/>
+  <xacro:property name="j5_zero_deg" value="-85"/>
+  <xacro:property name="j5_lower_deg" value="-175"/>
+  <xacro:property name="j5_upper_deg" value="15"/>
+
+  <xacro:property name="j6_sign" value="1"/>
+  <xacro:property name="j6_zero_deg" value="13"/>
+  <xacro:property name="j6_lower_deg" value="-87"/>
+  <xacro:property name="j6_upper_deg" value="103"/>
+
+  <xacro:property name="joint_zero_rpy" lazy_eval="false" value="${(lambda fabs, cos, sin, sqrt, atan2, hypot, radians, pi, to_float, to_str:
+      (lambda rpy_matrix, rot_axis, mul, to_rpy:
+        lambda rpy, ax, ay, az, deg: rpy if fabs(to_float(deg)) &lt; 1e-9 else to_rpy(mul(rpy_matrix(rpy), rot_axis(to_float(ax), to_float(ay), to_float(az), radians(to_float(deg)))))
+      )(
+        lambda rpy: (lambda roll, pitch, yaw: (
+            (cos(yaw)*cos(pitch), cos(yaw)*sin(pitch)*sin(roll) - sin(yaw)*cos(roll), cos(yaw)*sin(pitch)*cos(roll) + sin(yaw)*sin(roll)),
+            (sin(yaw)*cos(pitch), sin(yaw)*sin(pitch)*sin(roll) + cos(yaw)*cos(roll), sin(yaw)*sin(pitch)*cos(roll) - cos(yaw)*sin(roll)),
+            (-sin(pitch), cos(pitch)*sin(roll), cos(pitch)*cos(roll))
+          ))(to_float(to_str(rpy).split()[0]), to_float(to_str(rpy).split()[1]), to_float(to_str(rpy).split()[2])),
+        lambda x, y, z, angle: (lambda n, c, s, one_c, xx, yy, zz: (
+            (c+xx*xx*one_c, xx*yy*one_c - zz*s, xx*zz*one_c + yy*s),
+            (yy*xx*one_c + zz*s, c+yy*yy*one_c, yy*zz*one_c - xx*s),
+            (zz*xx*one_c - yy*s, zz*yy*one_c + xx*s, c+zz*zz*one_c)
+          ))(sqrt(x*x+y*y+z*z), cos(angle), sin(angle), 1-cos(angle), x/sqrt(x*x+y*y+z*z), y/sqrt(x*x+y*y+z*z), z/sqrt(x*x+y*y+z*z)),
+        lambda a, b: (
+            (a[0][0]*b[0][0] + a[0][1]*b[1][0] + a[0][2]*b[2][0], a[0][0]*b[0][1] + a[0][1]*b[1][1] + a[0][2]*b[2][1], a[0][0]*b[0][2] + a[0][1]*b[1][2] + a[0][2]*b[2][2]),
+            (a[1][0]*b[0][0] + a[1][1]*b[1][0] + a[1][2]*b[2][0], a[1][0]*b[0][1] + a[1][1]*b[1][1] + a[1][2]*b[2][1], a[1][0]*b[0][2] + a[1][1]*b[1][2] + a[1][2]*b[2][2]),
+            (a[2][0]*b[0][0] + a[2][1]*b[1][0] + a[2][2]*b[2][0], a[2][0]*b[0][1] + a[2][1]*b[1][1] + a[2][2]*b[2][1], a[2][0]*b[0][2] + a[2][1]*b[1][2] + a[2][2]*b[2][2])
+          ),
+        lambda M: (lambda pitch, gimbal: '%.12f %.12f %.12f' % (
+            (atan2(M[0][1], M[1][1]) if pitch &gt;= 0 else -atan2(M[0][1], M[1][1])) if gimbal else atan2(M[2][1], M[2][2]),
+            pitch,
+            0 if gimbal else atan2(M[1][0], M[0][0])
+          ))(atan2(-M[2][0], hypot(M[0][0], M[1][0])), fabs(fabs(atan2(-M[2][0], hypot(M[0][0], M[1][0]))) - pi/2) &lt; 1e-9)
+      )
+    )(fabs, cos, sin, sqrt, atan2, hypot, radians, pi, float, str)}"/>
+
+  <xacro:property name="j1_lower" value="${(min(j1_lower_deg, j1_upper_deg) - j1_zero_deg) * pi/180}"/>
+  <xacro:property name="j1_upper" value="${(max(j1_lower_deg, j1_upper_deg) - j1_zero_deg) * pi/180}"/>
+  <xacro:property name="j2_lower" value="${(min(j2_lower_deg, j2_upper_deg) - j2_zero_deg) * pi/180}"/>
+  <xacro:property name="j2_upper" value="${(max(j2_lower_deg, j2_upper_deg) - j2_zero_deg) * pi/180}"/>
+  <xacro:property name="j3_lower" value="${(min(j3_lower_deg, j3_upper_deg) - j3_zero_deg) * pi/180}"/>
+  <xacro:property name="j3_upper" value="${(max(j3_lower_deg, j3_upper_deg) - j3_zero_deg) * pi/180}"/>
+  <xacro:property name="j4_lower" value="${(min(j4_lower_deg, j4_upper_deg) - j4_zero_deg) * pi/180}"/>
+  <xacro:property name="j4_upper" value="${(max(j4_lower_deg, j4_upper_deg) - j4_zero_deg) * pi/180}"/>
+  <xacro:property name="j5_lower" value="${(min(j5_lower_deg, j5_upper_deg) - j5_zero_deg) * pi/180}"/>
+  <xacro:property name="j5_upper" value="${(max(j5_lower_deg, j5_upper_deg) - j5_zero_deg) * pi/180}"/>
+  <xacro:property name="j6_lower" value="${(min(j6_lower_deg, j6_upper_deg) - j6_zero_deg) * pi/180}"/>
+  <xacro:property name="j6_upper" value="${(max(j6_lower_deg, j6_upper_deg) - j6_zero_deg) * pi/180}"/>
 </robot>

@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """展开 URDF，确认六个转动关节、ros2_control 和 tool0 都在。"""
 
+import math
 import os
 import subprocess
 import sys
@@ -18,11 +19,27 @@ def fail(message):
     sys.exit(1)
 
 
-def xyz_of(element):
+def origin_of(element):
     origin = element.find("origin")
-    if origin is None or "xyz" not in origin.attrib:
-        return [0.0, 0.0, 0.0]
-    return [float(v) for v in origin.attrib["xyz"].split()]
+    xyz = [0.0, 0.0, 0.0]
+    rpy = [0.0, 0.0, 0.0]
+    if origin is not None:
+        if "xyz" in origin.attrib:
+            xyz = [float(v) for v in origin.attrib["xyz"].split()]
+        if "rpy" in origin.attrib:
+            rpy = [float(v) for v in origin.attrib["rpy"].split()]
+    return xyz, rpy
+
+
+def rpy_matrix(roll, pitch, yaw):
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    return (
+        (cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr),
+        (sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr),
+        (-sp, cp * sr, cp * cr),
+    )
 
 
 def expand(model, use_gazebo):
@@ -94,12 +111,21 @@ def main():
     if gz_plugin is None or gz_plugin.attrib.get("filename") != "gz_ros2_control-system":
         fail("缺少 gz_ros2_control 插件")
 
-    # 全零且原点 rpy 为 0 时，各关节平移直接相加。
+    # 全零姿态：平移在父连杆系里，原点 rpy 会带动后面的连杆。
     position = [0.0, 0.0, 0.0]
+    rotation = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
     chain = ["base_fixed", "joint1", "joint2", "joint3", "joint4", "joint5", "joint6", "tool0_fixed"]
     for name in chain:
-        offset = xyz_of(joints[name])
-        position = [position[i] + offset[i] for i in range(3)]
+        xyz, rpy = origin_of(joints[name])
+        position = [
+            position[i] + sum(rotation[i][k] * xyz[k] for k in range(3))
+            for i in range(3)
+        ]
+        local = rpy_matrix(*rpy)
+        rotation = tuple(
+            tuple(sum(rotation[i][k] * local[k][j] for k in range(3)) for j in range(3))
+            for i in range(3)
+        )
 
     print("模型 jxb 展开成功")
     print("转动关节:")

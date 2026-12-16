@@ -22,10 +22,10 @@ from builtin_interfaces.msg import Duration
 JOINTS = ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6"]
 
 POSES = [
-    ("零位", [0.0, -0.7, 0.0, 0.0, 0.0, 0.0]),
+    ("零位", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
     ("前伸", [0.5, -0.6, 0.3, 0.0, 0.0, 0.0]),
     ("侧向", [-0.8, -0.6, 0.3, 0.0, 0.0, 0.0]),
-    ("零位", [0.0, -0.7, 0.0, 0.0, 0.0, 0.0]),
+    ("零位", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
 ]
 
 DURATION = 5.0
@@ -86,7 +86,7 @@ def main():
             node.move_to(name, positions)
             # 等关节停稳再发下一段。仿真限位器在速度还没降下来时会拒绝立刻反向，轨迹会被判失败。
             time.sleep(1.0)
-        node.get_logger().info("示例动作结束，停在 joint2=-0.7 rad。")
+        node.get_logger().info("示例动作结束，停在 SolidWorks 装配零位。")
     except RuntimeError as exc:
         node.get_logger().error("%s" % exc)
         node.destroy_node()

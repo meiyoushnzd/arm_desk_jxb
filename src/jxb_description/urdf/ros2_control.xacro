@@ -3,7 +3,7 @@
   <!--
     位置接口同时给仿真和以后的 ros2_control 硬件用。
     命令是输出轴弧度，减速比保持 1，换算放在 CAN 节点里。
-    joint2 的零位在 URDF 限位外，mock 硬件从限位内的 -0.7 rad 起步。
+    零位是 SolidWorks 装配姿态，六个关节都从 0 起步。
   -->
   <xacro:macro name="position_joint" params="name initial">
     <joint name="${name}">
@@ -22,7 +22,7 @@
       <plugin>$(arg ros2_control_hardware_plugin)</plugin>
     </hardware>
     <xacro:position_joint name="joint1" initial="0.0"/>
-    <xacro:position_joint name="joint2" initial="-0.7"/>
+    <xacro:position_joint name="joint2" initial="0.0"/>
     <xacro:position_joint name="joint3" initial="0.0"/>
     <xacro:position_joint name="joint4" initial="0.0"/>
     <xacro:position_joint name="joint5" initial="0.0"/>

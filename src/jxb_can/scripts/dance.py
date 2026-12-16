@@ -1,10 +1,9 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""让机械臂按末端位姿连续跳舞。
+"""让机械臂按给定关节角连续跳舞。
 
-每一拍是 tool0 在基座系下的位置和姿态。脚本把这一拍编成感知报文
-0x100（0x10 位置、0x13 姿态、0x14 允许执行），发给已经运行的规划节点。
-规划节点逆解后打印各轴角度，再经 0x210 驱动机械臂。
+每一拍带上六个电机角度。规划节点按这些角度规划，不再用逆解改轴角，
+因此写死为 0 的轴会停住。六轴角度接近目标后，脚本再发下一拍。
 
 先另开终端启动规划：
 
@@ -27,37 +26,30 @@ Ctrl-C 不再发下一拍。当前这一拍会走完。
 from __future__ import print_function
 
 import argparse
+import json
 import math
 import os
 import socket
-import struct
 import subprocess
 import sys
 import time
 
-import can_codec
-
-PF_CAN = 29
-CAN_RAW = 1
-SOL_CAN_RAW = 101
-CAN_RAW_FILTER = 1
-
-# 用户角度正方向。模型轴与它不一致的轴用 -1。
-SIGN = (1, -1, 1, -1, 1, -1)
+# 模型正方向已经和箭头一致。
+SIGN = (1, 1, 1, 1, 1, 1)
 LIMITS = (
-    (-53.0, 53.0),
-    (30.0, 81.0),
-    (-98.0, 21.0),
-    (-34.0, 49.0),
-    (-53.0, 53.0),
-    (-91.0, 91.0),
+    (-94.0, 36.0),
+    (-210.0, 0.0),
+    (0.0, 190.0),
+    (-210.0, 0.0),
+    (-107.0, 94.0),
+    (-94.0, 98.0),
 )
 BEATS = 12
 
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description="按末端位姿让机械臂持续跳舞。")
-    parser.add_argument("--interface", default="can0")
+    parser.add_argument("--socket", default="/tmp/jxb_vision.sock", help="规划节点的视觉套接字")
     parser.add_argument("--loops", type=int, default=0, help="循环几次。0 表示一直跳")
     parser.add_argument("--timeout", type=float, default=15.0, help="每一拍最多等待秒数")
     parser.add_argument("--pause", type=float, default=0.4, help="到位后停顿秒数")
@@ -65,26 +57,18 @@ def parse_args(argv):
     return parser.parse_args(argv)
 
 
-def clip_int16(value):
-    value = int(round(value))
-    if value > 32767:
-        return 32767
-    if value < -32768:
-        return -32768
-    return value
-
-
 def beat_joints(index):
     """一个循环里的第 index 拍，单位度，已落在各轴包络内。"""
     angle = 2.0 * math.pi * (index % BEATS) / BEATS
-    # 末端盘不能插进前臂，轴5保持小角度，其余轴做左右摆、起伏和腕部旋转。
+    # 角度是电机角度，0 为照片中的姿态，正方向为箭头。
+    # 轴1在 -30°～30°。轴2、轴4只往负方向小幅摆，轴3只往正方向小幅摆。轴6不动。
     joints = [
-        26.0 * math.sin(angle),
-        48.0 + 14.0 * math.sin(2.0 * angle),
-        -8.0 + 6.0 * math.sin(angle),
-        8.0 + 8.0 * math.cos(angle),
-        4.0 * math.sin(angle),
-        45.0 * math.sin(2.0 * angle),
+        30.0 * math.sin(angle),
+        -8.0 - 6.0 * math.sin(angle),
+        6.0 + 6.0 * math.sin(angle),
+        -8.0 - 4.0 * math.cos(angle),
+        10.0 * math.sin(angle),
+        0.0,
     ]
     for value, bounds in zip(joints, LIMITS):
         if value < bounds[0] - 1e-6 or value > bounds[1] + 1e-6:
@@ -110,6 +94,9 @@ class Kinematics(object):
         if not ok:
             raise RuntimeError("无法从 URDF 建立运动学链")
         chain = tree.getChain("base_link", "tool0")
+        # PyKDL 的求解器不持有 chain。局部变量被回收后，下一次正解会报长度不匹配。
+        self.tree = tree
+        self.chain = chain
         self.kdl = PyKDL
         self.tft = tft
         self.solver = PyKDL.ChainFkSolverPos_recursive(chain)
@@ -141,73 +128,91 @@ def format_pose(pose):
     return "位置 mm %7.1f %7.1f %7.1f   姿态 roll pitch yaw %6.1f %6.1f %6.1f" % pose
 
 
-def send_pose(sock, pose, seq):
-    x_mm, y_mm, z_mm, roll, pitch, yaw = pose
-    frames = (
-        struct.pack("<BhhhB", 0x10, clip_int16(x_mm), clip_int16(y_mm), clip_int16(z_mm), seq),
-        struct.pack(
-            "<BhhhB",
-            0x13,
-            clip_int16(roll * 100.0),
-            clip_int16(pitch * 100.0),
-            clip_int16(yaw * 100.0),
-            seq,
-        ),
-        struct.pack("<BBBB4x", 0x14, 0x07, seq, 100),
-    )
-    for frame in frames:
-        sock.send(can_codec.pack_can_frame(can_codec.ID_PERCEPTION, frame))
-        time.sleep(0.002)
+def joints_close(actual, target):
+    if not isinstance(actual, list) or len(actual) != 6 or len(target) != 6:
+        return False
+    return all(abs(float(left) - float(right)) <= 1.0 for left, right in zip(actual, target))
 
 
-def open_can(interface):
-    sock = socket.socket(PF_CAN, socket.SOCK_RAW, CAN_RAW)
-    can_codec.bind_can_socket(sock, interface)
-    sock.settimeout(0.05)
-    filt = struct.pack("=II", can_codec.ID_DEVICE, 0x7FF)
-    sock.setsockopt(SOL_CAN_RAW, CAN_RAW_FILTER, filt)
-    return sock
-
-
-def read_motion(sock, state, seconds):
-    deadline = time.time() + seconds
-    while time.time() < deadline:
+class PlannerClient(object):
+    def __init__(self, path):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(1.0)
         try:
-            frame = sock.recv(16)
-        except socket.timeout:
-            continue
-        can_id, data = can_codec.unpack_can_frame(frame)
-        if can_id != can_codec.ID_DEVICE:
-            continue
-        raw = can_codec._as_ints(data)
-        if not raw or raw[0] != 0x59:
-            continue
-        state["motion"] = raw[2]
-        state["seen"] = time.time()
+            self.sock.connect(path)
+        except socket.error as exc:
+            raise RuntimeError("连不上 %s：%s。请先启动 can_plan.launch.py" % (path, exc))
+        self.pending = b""
 
+    def close(self):
+        try:
+            self.sock.close()
+        except socket.error:
+            pass
 
-def wait_beat(sock, timeout):
-    """等这一拍被规划并到位。刚发出去时总线上可能还是上一拍的失败状态。"""
-    state = {"motion": None, "seen": None}
-    started = time.time()
-    deadline = started + timeout
-    saw_work = False
-    while time.time() < deadline:
-        read_motion(sock, state, 0.2)
-        if state["seen"] is None or state["seen"] < started + 0.15:
-            continue
-        motion = state["motion"]
-        if motion in (1, 2):
-            saw_work = True
-        elif motion == 3 and saw_work:
-            return "ok"
-        elif motion == 4 and saw_work:
-            return "error"
-        elif motion == 4 and not saw_work and time.time() > started + 2.0:
-            return "error"
-    if state["motion"] is None:
-        return "no-planner"
-    return "timeout"
+    def send_pose(self, pose, joints, seq):
+        x_mm, y_mm, z_mm, roll, pitch, yaw = pose
+        payload = {
+            "seq": seq,
+            "x_mm": round(x_mm, 1),
+            "y_mm": round(y_mm, 1),
+            "z_mm": round(z_mm, 1),
+            "roll": round(roll, 2),
+            "pitch": round(pitch, 2),
+            "yaw": round(yaw, 2),
+            "joint_deg": [round(item, 2) for item in joints],
+            "execute": 1,
+        }
+        line = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        self.sock.sendall((line + "\n").encode("utf-8"))
+
+    def wait_beat(self, seq, timeout):
+        """先等这一拍的规划结果，再等状态帧里的六轴角度接近目标。"""
+        deadline = time.time() + timeout
+        target = None
+        message = ""
+        while True:
+            item = self._next(deadline)
+            if item is None:
+                return ("timeout", message)
+            if item.get("type") == "result" and item.get("seq") == seq:
+                message = item.get("message") or ""
+                if item.get("ok") != 1 or item.get("sent") != 1:
+                    return ("error", message)
+                target = item.get("joint_deg")
+                continue
+            if (
+                target
+                and item.get("type") == "state"
+                and item.get("fresh") == 1
+                and joints_close(item.get("joint_deg"), target)
+            ):
+                return ("ok", message)
+
+    def _next(self, deadline):
+        while b"\n" not in self.pending:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                return None
+            self.sock.settimeout(remaining)
+            try:
+                chunk = self.sock.recv(4096)
+            except socket.timeout:
+                return None
+            if not chunk:
+                raise RuntimeError("套接字已断开")
+            self.pending += chunk
+        raw, self.pending = self.pending.split(b"\n", 1)
+        text = raw.decode("utf-8", "replace").strip()
+        if not text:
+            return self._next(deadline)
+        try:
+            item = json.loads(text)
+        except ValueError:
+            return self._next(deadline)
+        if not isinstance(item, dict):
+            return self._next(deadline)
+        return item
 
 
 def main():
@@ -229,39 +234,37 @@ def main():
         return 0
 
     try:
-        sock = open_can(args.interface)
-    except (OSError, socket.error) as exc:
-        print("打不开 %s：%s" % (args.interface, exc), file=sys.stderr)
+        client = PlannerClient(args.socket)
+    except RuntimeError as exc:
+        print(exc, file=sys.stderr)
         return 1
 
-    print("开始跳舞。请确认 can_plan.launch 已在运行。Ctrl-C 停止。")
+    print("开始跳舞。套接字 %s 。Ctrl-C 停止。" % args.socket)
     seq = 1
     loops = 0
     try:
         while args.loops <= 0 or loops < args.loops:
             loops += 1
             print("---- 第 %d 遍 ----" % loops)
-            for index, (_joints, pose) in enumerate(poses):
+            for index, (joints, pose) in enumerate(poses):
                 print("发送拍 %02d  序号 %d  %s" % (index + 1, seq, format_pose(pose)))
-                send_pose(sock, pose, seq)
-                result = wait_beat(sock, args.timeout)
+                client.send_pose(pose, joints, seq)
+                result, message = client.wait_beat(seq, args.timeout)
                 if result == "ok":
                     print("拍 %02d 到位" % (index + 1))
                 elif result == "error":
-                    print("拍 %02d 规划失败，跳过" % (index + 1))
-                elif result == "no-planner":
-                    print("没有看到规划节点的 0x301/0x59。先运行 can_plan.launch。", file=sys.stderr)
-                    return 1
+                    print("拍 %02d 规划失败，跳过：%s" % (index + 1, message))
                 else:
                     print("拍 %02d 等待超时，继续下一拍" % (index + 1))
-                seq = (seq + 1) & 0xFF
-                if seq == 0:
-                    seq = 1
+                seq += 1
                 time.sleep(args.pause)
     except KeyboardInterrupt:
         print("\n停止发送。当前这一拍会走完。")
+    except RuntimeError as exc:
+        print(exc, file=sys.stderr)
+        return 1
     finally:
-        sock.close()
+        client.close()
     return 0
 
 

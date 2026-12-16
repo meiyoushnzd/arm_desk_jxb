@@ -2,17 +2,19 @@
 # -*- coding: utf-8 -*-
 """给 tool0 的位置和姿态，规划 joint1..joint6，再按协议从 CAN 发出去。
 
-总线：250 kbit/s，标准帧。
-  0x100  感知模块的目标位置 0x10、姿态 0x13、属性 0x14
+总线：250 kbit/s，标准帧。CAN 只连接六个电机。
   0x110 / 0x20  切到自主模式
   0x210 / 0x40..0x45  六轴位置，int16，单位 0.01°，小端，字节 1 的 bit0 为使能
-  0x300  读各轴反馈，并回发末端实际位姿 0x5B、0x5C
-  0x301  回发设备状态 0x59
+  0x300  读各轴反馈
   0x320  规划结果遥测，不驱动电机
+
+视觉在同一台电脑上，不走 CAN。它连接 vision_socket（默认 /tmp/jxb_vision.sock），
+一行一个 JSON 目标，并收到一行结果。规划节点同时按 100 ms 推送当前末端和六轴角度。
 
 默认只下发规划终点的六个角度。机械臂自己的位置环负责从当前角走到目标角。
 """
 
+import json
 import math
 import os
 import socket
@@ -29,6 +31,7 @@ from jxb_can.srv import PlanPose
 from moveit_msgs.msg import (
     Constraints,
     DisplayTrajectory,
+    JointConstraint,
     MotionPlanRequest,
     OrientationConstraint,
     PositionConstraint,
@@ -68,6 +71,251 @@ EVENT_SEND = 1
 EVENT_ERROR = 2
 
 MODE_NAME = ("自主", "遥控", "调试", "保留")
+VISION_SOCKET = "/tmp/jxb_vision.sock"
+
+
+def _vision_number(value, name):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("%s 必须是数字" % name)
+    number = float(value)
+    if not is_finite(number):
+        raise ValueError("%s 不是有限数字" % name)
+    return number
+
+
+def _vision_int(value, name):
+    number = _vision_number(value, name)
+    if not number.is_integer():
+        raise ValueError("%s 必须是整数" % name)
+    return int(number)
+
+
+def parse_vision_goal(payload):
+    """视觉套接字的一行目标。姿态单位是度，位置单位是毫米。"""
+    if not isinstance(payload, dict):
+        raise ValueError("目标必须是一个 JSON 对象")
+    seq = _vision_int(payload.get("seq"), "seq")
+    if seq < 0 or seq > 2147483647:
+        raise ValueError("seq 超出范围")
+    x_mm = _vision_number(payload.get("x_mm"), "x_mm")
+    y_mm = _vision_number(payload.get("y_mm"), "y_mm")
+    z_mm = _vision_number(payload.get("z_mm"), "z_mm")
+    for name, number in (("x_mm", x_mm), ("y_mm", y_mm), ("z_mm", z_mm)):
+        if abs(number) > 2000.0:
+            raise ValueError("%s 单位是毫米，超出 ±2000" % name)
+    roll = _vision_number(payload.get("roll"), "roll")
+    pitch = _vision_number(payload.get("pitch"), "pitch")
+    yaw = _vision_number(payload.get("yaw"), "yaw")
+    for name, number in (("roll", roll), ("pitch", pitch), ("yaw", yaw)):
+        if abs(number) > 360.0:
+            raise ValueError("%s 单位是度，超出 ±360" % name)
+    if "execute" not in payload:
+        raise ValueError("缺少 execute，1 才规划并驱动")
+    execute = _vision_int(payload.get("execute"), "execute")
+    if execute not in (0, 1):
+        raise ValueError("execute 只能是 0 或 1")
+    # 可选。带上 6 个电机角度时按关节规划，逆解不能再改轴角。
+    joint_deg = None
+    if "joint_deg" in payload and payload["joint_deg"] is not None:
+        raw = payload["joint_deg"]
+        if not isinstance(raw, list) or len(raw) != 6:
+            raise ValueError("joint_deg 必须是 6 个数")
+        joint_deg = []
+        for index, item in enumerate(raw):
+            number = _vision_number(item, "joint_deg[%d]" % index)
+            if abs(number) > 360.0:
+                raise ValueError("joint_deg[%d] 超出 ±360" % index)
+            joint_deg.append(number)
+    return {
+        "seq": seq,
+        "x_mm": x_mm,
+        "y_mm": y_mm,
+        "z_mm": z_mm,
+        "roll": roll,
+        "pitch": pitch,
+        "yaw": yaw,
+        "execute": execute,
+        "joint_deg": joint_deg,
+    }
+
+
+def vision_line(payload):
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+class VisionServer(object):
+    """本机字节流。一行为一个 JSON，回复也是一行。"""
+
+    def __init__(self, path, on_goal, on_state, log):
+        self.path = path
+        self.on_goal = on_goal
+        self.on_state = on_state
+        self.log = log
+        self.stop = threading.Event()
+        self.write_lock = threading.Lock()
+        self.client_lock = threading.Lock()
+        self.client = None
+        self.client_thread = None
+        parent = os.path.dirname(path)
+        if parent and not os.path.isdir(parent):
+            raise RuntimeError("套接字目录不存在：%s" % parent)
+        if os.path.exists(path):
+            os.unlink(path)
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind(path)
+        os.chmod(path, 0o666)
+        self.sock.listen(1)
+        self.sock.settimeout(0.5)
+        self.accept_thread = threading.Thread(target=self._accept_loop)
+        self.accept_thread.daemon = True
+        self.accept_thread.start()
+        self.state_thread = threading.Thread(target=self._state_loop)
+        self.state_thread.daemon = True
+        self.state_thread.start()
+
+    def close(self):
+        self.stop.set()
+        self._drop(self._current())
+        try:
+            self.sock.close()
+        except socket.error:
+            pass
+        if os.path.exists(self.path):
+            try:
+                os.unlink(self.path)
+            except OSError:
+                pass
+
+    def _current(self):
+        with self.client_lock:
+            return self.client
+
+    def _accept_loop(self):
+        while not self.stop.is_set():
+            try:
+                conn, _addr = self.sock.accept()
+            except socket.timeout:
+                continue
+            except socket.error:
+                if self.stop.is_set():
+                    return
+                continue
+            self._replace(conn)
+
+    def _replace(self, conn):
+        conn.settimeout(1.0)
+        with self.client_lock:
+            old = self.client
+            self.client = conn
+        if old is not None:
+            self._shutdown(old)
+        self.log("视觉套接字已连接")
+        thread = threading.Thread(target=self._read_loop, args=(conn,))
+        thread.daemon = True
+        with self.client_lock:
+            self.client_thread = thread
+        thread.start()
+
+    def _drop(self, conn):
+        if conn is None:
+            return
+        with self.client_lock:
+            if self.client is conn:
+                self.client = None
+        self._shutdown(conn)
+
+    def _shutdown(self, conn):
+        try:
+            conn.shutdown(socket.SHUT_RDWR)
+        except socket.error:
+            pass
+        try:
+            conn.close()
+        except socket.error:
+            pass
+
+    def _send(self, conn, text):
+        data = (text.rstrip("\n") + "\n").encode("utf-8")
+        with self.write_lock:
+            conn.sendall(data)
+
+    def _state_loop(self):
+        while not self.stop.wait(0.1):
+            conn = self._current()
+            if conn is None:
+                continue
+            try:
+                self._send(conn, vision_line(self.on_state()))
+            except (socket.error, OSError, TypeError, ValueError):
+                self._drop(conn)
+
+    def _read_loop(self, conn):
+        pending = b""
+        while not self.stop.is_set():
+            try:
+                chunk = conn.recv(4096)
+            except socket.timeout:
+                continue
+            except socket.error:
+                break
+            if not chunk:
+                break
+            pending += chunk
+            if len(pending) > 65536:
+                self._reply(conn, self._error(None, "一行过长"))
+                pending = b""
+                continue
+            while b"\n" in pending:
+                raw, pending = pending.split(b"\n", 1)
+                if not raw.strip():
+                    continue
+                self._reply(conn, self.reply_for(raw))
+        self._drop(conn)
+        self.log("视觉套接字已断开")
+
+    def _reply(self, conn, text):
+        try:
+            self._send(conn, text)
+        except (socket.error, OSError):
+            self._drop(conn)
+
+    def reply_for(self, raw):
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeError:
+            return self._error(None, "不是 UTF-8")
+        try:
+            payload = json.loads(text)
+        except ValueError:
+            return self._error(None, "不是一行 JSON")
+        seq = payload.get("seq") if isinstance(payload, dict) else None
+        if isinstance(seq, bool) or not isinstance(seq, (int, float)):
+            seq = None
+        elif isinstance(seq, float) and not seq.is_integer():
+            seq = None
+        else:
+            seq = int(seq)
+        try:
+            goal = parse_vision_goal(payload)
+        except ValueError as exc:
+            return self._error(seq, str(exc))
+        try:
+            result = self.on_goal(goal)
+        except Exception as exc:
+            return self._error(goal["seq"], "规划异常：%s" % exc)
+        payload = {"type": "result"}
+        payload.update(result)
+        return vision_line(payload)
+
+    def _error(self, seq, message):
+        return vision_line({
+            "type": "result",
+            "seq": seq,
+            "ok": 0,
+            "sent": 0,
+            "joint_deg": [],
+            "message": message,
+        })
 
 LATCH = QoSProfile(
     depth=1,
@@ -82,12 +330,12 @@ def _deg(value):
 
 
 FALLBACK_LIMITS = {
-    "joint1": (_deg(-53.0), _deg(53.0)),
-    "joint2": (_deg(-81.0), _deg(-30.0)),
-    "joint3": (_deg(-98.0), _deg(21.0)),
-    "joint4": (_deg(-49.0), _deg(34.0)),
-    "joint5": (_deg(-53.0), _deg(53.0)),
-    "joint6": (_deg(-91.0), _deg(91.0)),
+    "joint1": (_deg(-94.0), _deg(36.0)),
+    "joint2": (_deg(-210.0), _deg(1.0)),
+    "joint3": (_deg(-1.0), _deg(190.0)),
+    "joint4": (_deg(-210.0), _deg(1.0)),
+    "joint5": (_deg(-107.0), _deg(94.0)),
+    "joint6": (_deg(-94.0), _deg(98.0)),
 }
 
 
@@ -237,9 +485,10 @@ class PosePlanner(Node):
         self.declare_parameter("planning_time", 10.0)
         self.declare_parameter("max_delta_deg", 0.0)
         self.declare_parameter("frame_gap", 0.002)
-        self.declare_parameter("joint_sign", [1.0, -1.0, 1.0, -1.0, 1.0, -1.0])
+        self.declare_parameter("joint_sign", [1.0, 1.0, 1.0, 1.0, 1.0, 1.0])
         self.declare_parameter("joint_offset_deg", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
         self.declare_parameter("robot_description", "")
+        self.declare_parameter("vision_socket", VISION_SOCKET)
 
         self.dry_run = bool(self.get_parameter("dry_run").value)
         self.interface = str(self.get_parameter("can_interface").value)
@@ -282,6 +531,10 @@ class PosePlanner(Node):
         self.link_stamp = 0.0
         self.command_centi = None
         self.pose_seq = 0
+        self.vision_seq = None
+        self.vision_state = {"type": "state", "fresh": 0}
+        self.vision_state_lock = threading.Lock()
+        self.vision = None
         self.fk_solver = None
         self._kdl = None
         self.joint_pub = self.create_publisher(JointState, "/joint_states", 10)
@@ -304,11 +557,16 @@ class PosePlanner(Node):
             self.get_logger().info(
                 "CAN %s 已打开。波特率需为 250 kbit/s。位置指令 0x210，反馈 0x300。" % self.interface)
         else:
-            self.get_logger().info("dry_run：不打开 CAN。规划起点是 joint2=-0.7 rad，其余轴为 0。")
+            self.get_logger().info("dry_run：不打开 CAN。规划起点是六个关节都为 0 的装配零位。")
         self.create_service(PlanPose, "~/plan_pose", self.handle_plan, callback_group=self.group)
         self.create_subscription(
             PoseStamped, "~/target_pose", self.handle_topic, 1, callback_group=self.group)
         self._init_fk()
+        vision_path = str(self.get_parameter("vision_socket").value).strip()
+        if vision_path:
+            self.vision = VisionServer(
+                vision_path, self.on_vision_goal, self.vision_state_payload, self.get_logger().info)
+            self.get_logger().info("视觉套接字：%s" % vision_path)
         self.create_timer(0.05, self.publish_joints, callback_group=self.group)
         self.create_timer(0.1, self.publish_end_pose, callback_group=self.group)
         self.create_timer(0.5, self.publish_status, callback_group=self.group)
@@ -322,6 +580,8 @@ class PosePlanner(Node):
 
     def close(self):
         self.stop.set()
+        if self.vision is not None:
+            self.vision.close()
         if self.recv_thread is not None:
             self.recv_thread.join(1.0)
         if self.can is not None:
@@ -363,7 +623,7 @@ class PosePlanner(Node):
                 can_codec.centi_vel_to_rad(snap["vel"][i] or 0, self.signs[i]) for i in range(6)
             ]
         elif self.dry_run:
-            message.position = [0.0, -0.7, 0.0, 0.0, 0.0, 0.0]
+            message.position = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
             message.velocity = [0.0] * 6
         else:
             return
@@ -444,6 +704,9 @@ class PosePlanner(Node):
             self.get_logger().warning("URDF 运动学链建立失败，末端位姿不反馈。")
             return
         chain = tree.getChain("base_link", "tool0")
+        # PyKDL 的求解器不持有 chain，必须留住，否则后续正解会失败。
+        self._kdl_tree = tree
+        self._kdl_chain = chain
         self._kdl = PyKDL
         self.fk_solver = PyKDL.ChainFkSolverPos_recursive(chain)
 
@@ -572,6 +835,7 @@ class PosePlanner(Node):
             self.link_ok = False
         snap = self.arm.snapshot()
         fresh = self._feedback_fresh(snap)
+        self._update_vision_state(snap, fresh)
         if (
             self.motion_state == 2
             and self.command_centi is not None
@@ -614,6 +878,103 @@ class PosePlanner(Node):
             "末端姿态",
             quiet=True,
         )
+
+    def _update_vision_state(self, snap, fresh):
+        if self.dry_run:
+            joints = [0.0] * 6
+            joint_deg = [0.0] * 6
+            usable = True
+        elif fresh:
+            joints = self._urdf_joints(snap)
+            joint_deg = [snap["centi"][i] / 100.0 for i in range(6)]
+            usable = joints is not None
+        else:
+            usable = False
+        if not usable:
+            payload = {"type": "state", "fresh": 0}
+        else:
+            payload = {
+                "type": "state",
+                "fresh": 1,
+                "joint_deg": [round(item, 2) for item in joint_deg],
+            }
+            pose = self._fk_protocol(joints) if self.fk_solver is not None else None
+            if pose is not None:
+                x_m, y_m, z_m, roll, pitch, yaw = pose
+                payload.update({
+                    "x_mm": round(x_m * 1000.0, 1),
+                    "y_mm": round(y_m * 1000.0, 1),
+                    "z_mm": round(z_m * 1000.0, 1),
+                    "roll": round(math.degrees(roll), 2),
+                    "pitch": round(math.degrees(pitch), 2),
+                    "yaw": round(math.degrees(yaw), 2),
+                })
+        with self.vision_state_lock:
+            self.vision_state = payload
+
+    def vision_state_payload(self):
+        with self.vision_state_lock:
+            return dict(self.vision_state)
+
+    def on_vision_goal(self, goal):
+        if not goal["execute"]:
+            return {
+                "seq": goal["seq"],
+                "ok": 1,
+                "sent": 0,
+                "joint_deg": [],
+                "message": "已缓存，未运动",
+            }
+        if goal["seq"] == self.vision_seq:
+            return {
+                "seq": goal["seq"],
+                "ok": 1,
+                "sent": 0,
+                "joint_deg": [],
+                "message": "序号未变，不重复运动",
+            }
+        pose = Pose()
+        pose.position.x = goal["x_mm"] / 1000.0
+        pose.position.y = goal["y_mm"] / 1000.0
+        pose.position.z = goal["z_mm"] / 1000.0
+        quat = tft.quaternion_from_euler(
+            math.radians(goal["yaw"]),
+            math.radians(goal["pitch"]),
+            math.radians(goal["roll"]),
+            "szyx",
+        )
+        pose.orientation.x = quat[0]
+        pose.orientation.y = quat[1]
+        pose.orientation.z = quat[2]
+        pose.orientation.w = quat[3]
+        if goal.get("joint_deg"):
+            self.get_logger().info(
+                "视觉序号 %d 按关节角规划(度)：%s"
+                % (goal["seq"], " ".join("%.2f" % item for item in goal["joint_deg"]))
+            )
+            response = self.plan_and_maybe_send(pose, True, goal["joint_deg"])
+        else:
+            self.get_logger().info(
+                "视觉序号 %d 位置 mm：%.1f, %.1f, %.1f  姿态 roll pitch yaw(度)：%.2f, %.2f, %.2f"
+                % (
+                    goal["seq"], goal["x_mm"], goal["y_mm"], goal["z_mm"],
+                    goal["roll"], goal["pitch"], goal["yaw"],
+                )
+            )
+            response = self.plan_and_maybe_send(pose, True)
+        if response.sent:
+            self.vision_seq = goal["seq"]
+            self.command_centi = list(response.joint_centi_deg)
+            self.motion_state = 2
+        elif not response.success:
+            self.motion_state = 4
+        return {
+            "seq": goal["seq"],
+            "ok": 1 if response.success else 0,
+            "sent": 1 if response.sent else 0,
+            "joint_deg": [round(item, 2) for item in response.joint_deg],
+            "message": response.message,
+        }
 
     def handle_topic(self, msg):
         pose = msg.pose
@@ -669,17 +1030,26 @@ class PosePlanner(Node):
         pose.orientation.w = quat[3]
         return pose
 
-    def plan_and_maybe_send(self, pose, send):
+    def plan_and_maybe_send(self, pose, send, user_deg=None):
         with self.plan_lock:
             self.ensure_moveit()
             start, start_error = self.start_joints(send)
             if start_error is not None:
                 self._telemetry(STATE_ERROR, start_error, EVENT_ERROR, None)
                 return self._fail(self._start_message(start_error), start_error)
-            joints, trajectory, plan, error = self.plan_to_pose(pose, start)
+            if user_deg is not None:
+                radians, limit_error = self.model_joints(user_deg)
+                if limit_error:
+                    self._telemetry(STATE_ERROR, ERR_PARAM, EVENT_ERROR, None)
+                    return self._fail(limit_error, ERR_PARAM)
+                joints, trajectory, plan, error = self.plan_to_joints(radians, start)
+                fail_text = "这些关节角没有可行轨迹，或被碰撞、限位拒绝。"
+            else:
+                joints, trajectory, plan, error = self.plan_to_pose(pose, start)
+                fail_text = "这个位置和姿态没有可行的六轴解，或轨迹被碰撞、限位拒绝。"
             if error is not None:
                 self._telemetry(STATE_ERROR, error, EVENT_ERROR, None)
-                return self._fail("这个位置和姿态没有可行的六轴解，或轨迹被碰撞、限位拒绝。", error)
+                return self._fail(fail_text, error)
             centi, limit_error = self.encode_goal(joints)
             if limit_error:
                 self._telemetry(STATE_ERROR, ERR_PARAM, EVENT_ERROR, None)
@@ -744,8 +1114,8 @@ class PosePlanner(Node):
             ]
             return self._clamp_to_limits(joints), None
         if self.dry_run or (not send and not self.require_feedback):
-            self.get_logger().warning("没有新鲜的轴反馈，规划起点用 joint2=-0.7，其余为零。")
-            return [0.0, -0.7, 0.0, 0.0, 0.0, 0.0], None
+            self.get_logger().warning("没有新鲜的轴反馈，规划起点用装配零位。")
+            return [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], None
         return None, ERR_TIMEOUT
 
     def _clamp_to_limits(self, joints):
@@ -804,6 +1174,77 @@ class PosePlanner(Node):
             self.get_logger().error("%s" % mismatch)
             return None, None, None, ERR_IK
         return goal, trajectory, response.trajectory, None
+
+    def model_joints(self, user_deg):
+        """电机角度（度）转到模型弧度。符号与下发编码一致。"""
+        radians = []
+        for index, degree in enumerate(user_deg):
+            radian = math.radians(self.signs[index] * float(degree))
+            lower, upper = self.limits[JOINTS[index]]
+            if radian < lower - 1e-3 or radian > upper + 1e-3:
+                motor_lower = self.signs[index] * math.degrees(lower)
+                motor_upper = self.signs[index] * math.degrees(upper)
+                if motor_lower > motor_upper:
+                    motor_lower, motor_upper = motor_upper, motor_lower
+                return None, "%s = %.2f° 超出限位 [%.2f°, %.2f°]" % (
+                    JOINTS[index],
+                    float(degree),
+                    motor_lower,
+                    motor_upper,
+                )
+            radians.append(radian)
+        return radians, None
+
+    def plan_to_joints(self, radians, start):
+        state = RobotState()
+        state.joint_state.name = list(JOINTS)
+        state.joint_state.position = list(start)
+        state.joint_state.header.stamp = self.get_clock().now().to_msg()
+        request = MotionPlanRequest()
+        request.group_name = "arm"
+        request.start_state = state
+        request.goal_constraints.append(self.joint_constraints(radians))
+        request.num_planning_attempts = 5
+        request.allowed_planning_time = self.planning_time
+        request.max_velocity_scaling_factor = self.velocity_scale
+        request.max_acceleration_scaling_factor = self.velocity_scale
+        call = GetMotionPlan.Request()
+        call.motion_plan_request = request
+        result = self.call_service(self.plan_client, call, self.planning_time + 15.0)
+        response = result.motion_plan_response
+        if response.error_code.val != 1 or not response.trajectory.joint_trajectory.points:
+            self.get_logger().error("MoveIt 错误码 %s" % response.error_code.val)
+            return None, None, None, ERR_IK
+        trajectory = response.trajectory.joint_trajectory
+        names = list(trajectory.joint_names)
+        missing = [name for name in JOINTS if name not in names]
+        if missing:
+            return None, None, None, ERR_IK
+        index = {name: pos for pos, name in enumerate(names)}
+        goal = [trajectory.points[-1].positions[index[name]] for name in JOINTS]
+        for joint_index, value in enumerate(goal):
+            if abs(value - radians[joint_index]) > math.radians(1.0):
+                self.get_logger().error(
+                    "%s 规划终点 %.2f°，目标 %.2f°" % (
+                        JOINTS[joint_index],
+                        math.degrees(value),
+                        math.degrees(radians[joint_index]),
+                    )
+                )
+                return None, None, None, ERR_IK
+        return goal, trajectory, response.trajectory, None
+
+    def joint_constraints(self, radians):
+        constraints = Constraints()
+        for name, position in zip(JOINTS, radians):
+            item = JointConstraint()
+            item.joint_name = name
+            item.position = float(position)
+            item.tolerance_above = math.radians(0.5)
+            item.tolerance_below = math.radians(0.5)
+            item.weight = 1.0
+            constraints.joint_constraints.append(item)
+        return constraints
 
     def pose_constraints(self, pose):
         region = Pose()

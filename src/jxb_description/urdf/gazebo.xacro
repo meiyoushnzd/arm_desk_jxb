@@ -18,6 +18,7 @@
   <xacro:gz_link name="link4"/>
   <xacro:gz_link name="link5"/>
   <xacro:gz_link name="link6"/>
+  <xacro:gz_link name="display_payload_link"/>
   <xacro:gz_link name="tool0"/>
 
   <xacro:if value="$(arg use_gazebo)">

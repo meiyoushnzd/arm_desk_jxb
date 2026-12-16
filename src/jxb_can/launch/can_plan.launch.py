@@ -26,6 +26,7 @@ def launch_setup(context, *_args, **_kwargs):
     use_rviz = LaunchConfiguration("use_rviz").perform(context).lower() == "true"
     max_delta = float(LaunchConfiguration("max_delta_deg").perform(context))
     interface = LaunchConfiguration("can_interface").perform(context)
+    vision_socket = LaunchConfiguration("vision_socket").perform(context)
     moveit_config = (
         MoveItConfigsBuilder("jxb", package_name="jxb_moveit_config")
         .robot_description_kinematics(file_path="config/kinematics_pose.yaml")
@@ -64,7 +65,8 @@ def launch_setup(context, *_args, **_kwargs):
                 "require_feedback": True,
                 "require_mode_feedback": True,
                 "max_delta_deg": max_delta,
-                "joint_sign": [1.0, -1.0, 1.0, -1.0, 1.0, -1.0],
+                "joint_sign": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+                "vision_socket": vision_socket,
                 "use_sim_time": False,
             }],
         ),
@@ -84,6 +86,7 @@ def launch_setup(context, *_args, **_kwargs):
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("can_interface", default_value="can0"),
+        DeclareLaunchArgument("vision_socket", default_value="/tmp/jxb_vision.sock"),
         DeclareLaunchArgument("dry_run", default_value="false"),
         DeclareLaunchArgument("use_rviz", default_value="false"),
         DeclareLaunchArgument("max_delta_deg", default_value="0.0"),
