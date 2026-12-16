@@ -1,0 +1,193 @@
+<?xml version="1.0" encoding="utf-8"?>
+<robot name="desktop_arm">
+  <!-- UNVERIFIED MOTION PREVIEW. Revolute axes, ranges, effort and velocity are configured candidates, not recovered CAD mates or calibrated hardware specifications. Use for visual inspection only. No masses, inertias, transmissions or physical calibration are supplied. Configuration status: CAD snapshot exact; articulated preview inferred and uncalibrated -->
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/visual/base_link.stl" />
+      </geometry>
+      <material name="base_link_material">
+        <color rgba="0.23 0.28 0.34 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/collision/base_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="link_1">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/visual/link_1.stl" />
+      </geometry>
+      <material name="link_1_material">
+        <color rgba="0.29 0.43 0.56 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/collision/link_1.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="link_2">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/visual/link_2.stl" />
+      </geometry>
+      <material name="link_2_material">
+        <color rgba="0.23 0.49 0.64 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/collision/link_2.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="link_3">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/visual/link_3.stl" />
+      </geometry>
+      <material name="link_3_material">
+        <color rgba="0.18 0.63 0.68 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/collision/link_3.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="link_4">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/visual/link_4.stl" />
+      </geometry>
+      <material name="link_4_material">
+        <color rgba="0.88 0.55 0.22 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/collision/link_4.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="link_5">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/visual/link_5.stl" />
+      </geometry>
+      <material name="link_5_material">
+        <color rgba="0.88 0.39 0.21 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/collision/link_5.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="link_6">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/visual/link_6.stl" />
+      </geometry>
+      <material name="link_6_material">
+        <color rgba="0.68 0.72 0.76 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/collision/link_6.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="display_payload_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/visual/display_payload_link.stl" />
+      </geometry>
+      <material name="display_payload_link_material">
+        <color rgba="0.29 0.33 0.39 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://desktop_arm_description/meshes/collision/display_payload_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="tool0" />
+  <joint name="joint_1" type="revolute">
+    <parent link="base_link" />
+    <child link="link_1" />
+    <origin xyz="0 0 0.107" rpy="0 0 0" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.523598775598" upper="0.523598775598" effort="1" velocity="0.5" />
+  </joint>
+  <joint name="joint_2" type="revolute">
+    <parent link="link_1" />
+    <child link="link_2" />
+    <origin xyz="0 0 0.088" rpy="0 0 0" />
+    <axis xyz="-0.24585426787 0.969306803324 0" />
+    <limit lower="-0.523598775598" upper="0.523598775598" effort="1" velocity="0.5" />
+  </joint>
+  <joint name="joint_3" type="revolute">
+    <parent link="link_2" />
+    <child link="link_3" />
+    <origin xyz="0.0360466221267 0.0132694992422 0.216657705663" rpy="0 0 0" />
+    <axis xyz="-0.24585426787 0.969306803324 0" />
+    <limit lower="-0.523598775598" upper="0.523598775598" effort="1" velocity="0.5" />
+  </joint>
+  <joint name="joint_4" type="revolute">
+    <parent link="link_3" />
+    <child link="link_4" />
+    <origin xyz="0.120440545171 0.0305484516908 0.181551279748" rpy="0 0 0" />
+    <axis xyz="0.24585426787 -0.969306803324 0" />
+    <limit lower="-0.523598775598" upper="0.523598775598" effort="1" velocity="0.5" />
+  </joint>
+  <joint name="joint_5" type="revolute">
+    <parent link="link_4" />
+    <child link="link_5" />
+    <origin xyz="0.08313348506 0.0210859162804 0.10034170517" rpy="0 0 0" />
+    <axis xyz="-0.734436416179 -0.186281914846 0.652611828572" />
+    <limit lower="-0.523598775598" upper="0.523598775598" effort="1" velocity="0.5" />
+  </joint>
+  <joint name="joint_6" type="revolute">
+    <parent link="link_5" />
+    <child link="link_6" />
+    <origin xyz="-0.019287328146 0.107711179475 0.0113380240408" rpy="0 0 0" />
+    <axis xyz="-0.165324304743 0.981732748609 0.0941736936179" />
+    <limit lower="-0.523598775598" upper="0.523598775598" effort="1" velocity="0.5" />
+  </joint>
+  <joint name="payload_fixed_joint" type="fixed">
+    <parent link="link_6" />
+    <child link="display_payload_link" />
+    <origin xyz="0 0 0" rpy="0 0 0" />
+  </joint>
+  <joint name="tool0_fixed_joint" type="fixed">
+    <parent link="link_6" />
+    <child link="tool0" />
+    <origin xyz="0 0 0" rpy="0 0 0" />
+  </joint>
+</robot>
