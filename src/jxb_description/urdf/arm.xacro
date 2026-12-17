@@ -46,6 +46,7 @@
   <!-- Empty root. KDL rejects a root link that carries inertia. -->
   <link name="world"/>
 
+  <!-- Base frame matches world. Mesh is yawed so joint2's motor axis lies on world -Y. -->
   <joint name="base_fixed" type="fixed">
     <parent link="world"/>
     <child link="base_link"/>
@@ -53,36 +54,33 @@
   </joint>
 
   <link name="base_link">
-    <xacro:mesh_link visual="base_link.stl" collision="base_link.stl" color="color_base"/>
+    <xacro:mesh_link visual="base_link.stl" collision="base_link.stl" color="color_base" rpy="0 0 2.893191741076"/>
     <xacro:inertia_origin mass="${m_base}"/>
   </link>
 
-  <!--
-    Mesh stays in the SolidWorks orientation. Yaw so +Y is parallel to the
-    joint2 motor axis (-0.24585426787, 0.969306803324, 0). Z is unchanged.
-  -->
+  <!-- At angle 0 the frame matches base and world, so its Y is parallel to the joint2 motor axis. -->
   <link name="link1">
-    <xacro:mesh_link visual="link1.stl" collision="link1.stl" color="color_link1" rpy="0 0 -0.248400912514"/>
+    <xacro:mesh_link visual="link1.stl" collision="link1.stl" color="color_link1" rpy="0 0 2.893191741076"/>
     <xacro:inertia_origin mass="${m_link1}"/>
   </link>
   <joint name="joint1" type="revolute">
     <parent link="base_link"/>
     <child link="link1"/>
-    <origin xyz="0 0 0.107" rpy="${joint_zero_rpy('0 0 0.248400912514', 0, 0, j1_sign, j1_zero_deg)}"/>
+    <origin xyz="0 0 0.107" rpy="${joint_zero_rpy('0 0 0', 0, 0, j1_sign, j1_zero_deg)}"/>
     <axis xyz="0 0 ${j1_sign}"/>
     <limit lower="${j1_lower}" upper="${j1_upper}" effort="${joint_effort}" velocity="${joint_velocity}"/>
     <dynamics damping="0.5" friction="0.1"/>
   </joint>
 
-  <!-- Mesh stays in the SolidWorks orientation. +Y matches link1, on the motor axis. -->
+  <!-- +Y lies on the motor centerline and is opposite link1 +Y. -->
   <link name="link2">
-    <xacro:mesh_link visual="link2.stl" collision="link2.stl" color="color_link2" rpy="0 0 -0.248400912514"/>
+    <xacro:mesh_link visual="link2.stl" collision="link2.stl" color="color_link2" rpy="3.141592653590 0 -2.893191741076"/>
     <xacro:inertia_origin mass="${m_link2}"/>
   </link>
   <joint name="joint2" type="revolute">
     <parent link="link1"/>
     <child link="link2"/>
-    <origin xyz="0 0 0.088" rpy="${joint_zero_rpy('0 0 0', 0, j2_sign, 0, j2_zero_deg)}"/>
+    <origin xyz="0 0 0.088" rpy="${joint_zero_rpy('3.141592653590 0 0', 0, j2_sign, 0, j2_zero_deg)}"/>
     <axis xyz="0 ${j2_sign} 0"/>
     <limit lower="${j2_lower}" upper="${j2_upper}" effort="${joint_effort}" velocity="${joint_velocity}"/>
     <dynamics damping="0.5" friction="0.1"/>
@@ -99,7 +97,7 @@
   <joint name="joint3" type="revolute">
     <parent link="link2"/>
     <child link="link3"/>
-    <origin xyz="0.0382025990855 0.004 0.216657705663" rpy="${joint_zero_rpy('0 0.970614779749 0', 0, j3_sign, 0, j3_zero_deg)}"/>
+    <origin xyz="-0.038202599086 0.004000000000 -0.216657705663" rpy="${joint_zero_rpy('3.141592653590 -0.970614779750 3.141592653589', 0, j3_sign, 0, j3_zero_deg)}"/>
     <axis xyz="0 ${j3_sign} 0"/>
     <limit lower="${j3_lower}" upper="${j3_upper}" effort="${joint_effort}" velocity="${joint_velocity}"/>
     <dynamics damping="0.5" friction="0.1"/>
