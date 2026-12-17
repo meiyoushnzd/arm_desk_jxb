@@ -26,6 +26,7 @@ import xml.etree.ElementTree as ET
 
 import rclpy
 import tf_transformations as tft
+from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import Pose, PoseStamped
 from jxb_can.srv import PlanPose
 from moveit_msgs.msg import (
@@ -38,6 +39,7 @@ from moveit_msgs.msg import (
     RobotState,
 )
 from moveit_msgs.srv import GetMotionPlan, GetPositionFK
+from rclpy.action import ActionClient
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.duration import Duration
 from rclpy.executors import MultiThreadedExecutor
@@ -45,7 +47,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState
 from shape_msgs.msg import SolidPrimitive
-from std_msgs.msg import Float64MultiArray, String
+from std_msgs.msg import Empty, Float64MultiArray, String
 from trajectory_msgs.msg import JointTrajectory
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -538,9 +540,14 @@ class PosePlanner(Node):
         self.fk_solver = None
         self._kdl = None
         self.joint_pub = self.create_publisher(JointState, "/joint_states", 10)
+        self.shown_joints = [0.0] * 6
+        self.shown_lock = threading.Lock()
+        self.follow_client = None
         self.deg_pub = self.create_publisher(Float64MultiArray, "/jxb/planned_joints_deg", LATCH)
         self.traj_pub = self.create_publisher(JointTrajectory, "/jxb/planned_trajectory", LATCH)
         self.display_pub = self.create_publisher(DisplayTrajectory, "/display_planned_path", LATCH)
+        self.rviz_goal_pub = self.create_publisher(Empty, "/rviz/moveit/update_goal_state", 10)
+        self.rviz_start_pub = self.create_publisher(Empty, "/rviz/moveit/update_start_state", 10)
         self.status_pub = self.create_publisher(String, "/jxb/can_status", 10)
         if not self.dry_run:
             try:
@@ -557,7 +564,11 @@ class PosePlanner(Node):
             self.get_logger().info(
                 "CAN %s 已打开。波特率需为 250 kbit/s。位置指令 0x210，反馈 0x300。" % self.interface)
         else:
-            self.get_logger().info("dry_run：不打开 CAN。规划起点是六个关节都为 0 的装配零位。")
+            self.get_logger().info("dry_run：不打开 CAN。规划成功后，模型臂会走到目标并停住。")
+            self.follow_client = ActionClient(
+                self, FollowJointTrajectory, "/arm_controller/follow_joint_trajectory")
+            self.create_subscription(
+                JointState, "/joint_states", self._remember_joints, 10, callback_group=self.group)
         self.create_service(PlanPose, "~/plan_pose", self.handle_plan, callback_group=self.group)
         self.create_subscription(
             PoseStamped, "~/target_pose", self.handle_topic, 1, callback_group=self.group)
@@ -610,6 +621,43 @@ class PosePlanner(Node):
                 continue
             self.arm.update(parsed, self.get_clock().now())
 
+    def _remember_joints(self, message):
+        index = {name: i for i, name in enumerate(message.name)}
+        if any(name not in index for name in JOINTS):
+            return
+        positions = [float(message.position[index[name]]) for name in JOINTS]
+        with self.shown_lock:
+            self.shown_joints = positions
+
+    def play_on_model(self, trajectory):
+        if self.follow_client is None or not trajectory.points:
+            return False
+        if not self.follow_client.wait_for_server(timeout_sec=2.0):
+            self.get_logger().warning("仿真控制器还没就绪，模型臂不会走到目标。请用 dry_run:=true 重新启动。")
+            return False
+        goal = FollowJointTrajectory.Goal()
+        goal.trajectory = trajectory
+        accepted = threading.Event()
+        send = self.follow_client.send_goal_async(goal)
+        send.add_done_callback(lambda _future: accepted.set())
+        if not accepted.wait(5.0):
+            self.get_logger().warning("仿真控制器没有接受轨迹。")
+            return False
+        handle = send.result()
+        if handle is None or not handle.accepted:
+            self.get_logger().warning("仿真控制器拒绝了这条轨迹。")
+            return False
+        last = trajectory.points[-1].time_from_start
+        timeout = last.sec + last.nanosec * 1e-9 + 2.0
+        finished = threading.Event()
+        result = handle.get_result_async()
+        result.add_done_callback(lambda _future: finished.set())
+        if not finished.wait(max(timeout, 2.0)):
+            self.get_logger().warning("模型臂还没走完，轨迹超时。")
+            return False
+        self._sync_rviz_query()
+        return True
+
     def publish_joints(self):
         message = JointState()
         message.header.stamp = self.get_clock().now().to_msg()
@@ -622,9 +670,6 @@ class PosePlanner(Node):
             message.velocity = [
                 can_codec.centi_vel_to_rad(snap["vel"][i] or 0, self.signs[i]) for i in range(6)
             ]
-        elif self.dry_run:
-            message.position = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-            message.velocity = [0.0] * 6
         else:
             return
         self.joint_pub.publish(message)
@@ -1054,25 +1099,23 @@ class PosePlanner(Node):
             if limit_error:
                 self._telemetry(STATE_ERROR, ERR_PARAM, EVENT_ERROR, None)
                 return self._fail(limit_error, ERR_PARAM, joints, centi, planned=True)
-            self._publish_plan(joints, trajectory, plan, start)
+            self._publish_plan(joints, trajectory, plan, start, show_path=not self.dry_run)
             deg = [item / 100.0 for item in centi]
             self.get_logger().info("规划成功，各轴角度(度)：%s" % format_deg(deg))
             self.get_logger().info("路径点 %d 个。默认只把终点六个角度发给机械臂。" % len(trajectory.points))
+            if self.dry_run:
+                moved = self.play_on_model(trajectory)
+                self._log_motion(centi)
+                self._telemetry(STATE_IK, ERR_OK, EVENT_IK, centi)
+                text = "规划成功，模型已走到目标。dry_run 未向电机发送。角度(度)：%s" % format_deg(deg)
+                if not moved:
+                    text = "规划成功，但模型臂没有执行这条轨迹。角度(度)：%s" % format_deg(deg)
+                return self._ok(text, joints, centi, planned=True, sent=False)
             if not send:
                 self._telemetry(STATE_IK, ERR_OK, EVENT_IK, centi)
                 return self._ok(
                     "规划成功，共 %d 个路径点，未向总线发送运动指令。角度(度)：%s"
                     % (len(trajectory.points), format_deg(deg)),
-                    joints,
-                    centi,
-                    planned=True,
-                    sent=False,
-                )
-            if self.dry_run:
-                self._log_motion(centi)
-                self._telemetry(STATE_IK, ERR_OK, EVENT_IK, centi)
-                return self._ok(
-                    "规划成功，dry_run 未发送。角度(度)：%s" % format_deg(deg),
                     joints,
                     centi,
                     planned=True,
@@ -1113,7 +1156,10 @@ class PosePlanner(Node):
                 can_codec.centi_to_rad(snap["centi"][i], self.signs[i], self.offsets[i]) for i in range(6)
             ]
             return self._clamp_to_limits(joints), None
-        if self.dry_run or (not send and not self.require_feedback):
+        if self.dry_run:
+            with self.shown_lock:
+                return list(self.shown_joints), None
+        if not send and not self.require_feedback:
             self.get_logger().warning("没有新鲜的轴反馈，规划起点用装配零位。")
             return [0.0, 0.0, 0.0, 0.0, 0.0, 0.0], None
         return None, ERR_TIMEOUT
@@ -1434,17 +1480,23 @@ class PosePlanner(Node):
             else:
                 self._write(can_id, data, label)
 
-    def _publish_plan(self, joints, trajectory, plan, start):
+    def _sync_rviz_query(self):
+        blank = Empty()
+        self.rviz_goal_pub.publish(blank)
+        self.rviz_start_pub.publish(blank)
+
+    def _publish_plan(self, joints, trajectory, plan, start, show_path=True):
         degrees = Float64MultiArray()
         degrees.data = [math.degrees(item) for item in joints]
         self.deg_pub.publish(degrees)
         self.traj_pub.publish(trajectory)
         display = DisplayTrajectory()
         display.model_id = "jxb"
-        display.trajectory_start = RobotState()
-        display.trajectory_start.joint_state.name = list(JOINTS)
-        display.trajectory_start.joint_state.position = list(start)
-        display.trajectory.append(plan)
+        if show_path:
+            display.trajectory_start = RobotState()
+            display.trajectory_start.joint_state.name = list(JOINTS)
+            display.trajectory_start.joint_state.position = list(start)
+            display.trajectory.append(plan)
         self.display_pub.publish(display)
 
     def _fill(self, target, source):

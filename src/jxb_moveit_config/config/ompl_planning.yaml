@@ -1,15 +1,14 @@
-planning_plugin: ompl_interface/OMPLPlanner
-request_adapters: >-
-  default_planner_request_adapters/AddTimeOptimalParameterization
-  default_planner_request_adapters/ResolveConstraintFrames
-  default_planner_request_adapters/FixWorkspaceBounds
-  default_planner_request_adapters/FixStartStateBounds
-  default_planner_request_adapters/FixStartStateCollision
-  default_planner_request_adapters/FixStartStatePathConstraints
-response_adapters: >-
-  default_planner_response_adapters/AddTimeOptimalParameterization
-  default_planner_response_adapters/ValidateSolution
-# joint2 的 0 位在限位外约 0.52 rad。允许把起点收到最近的限位上。
+planning_plugins:
+  - ompl_interface/OMPLPlanner
+request_adapters:
+  - default_planning_request_adapters/ResolveConstraintFrames
+  - default_planning_request_adapters/ValidateWorkspaceBounds
+  - default_planning_request_adapters/CheckStartStateBounds
+  - default_planning_request_adapters/CheckStartStateCollision
+response_adapters:
+  - default_planning_response_adapters/AddTimeOptimalParameterization
+  - default_planning_response_adapters/ValidateSolution
+# 反馈若略微超出限位，允许把起点收到最近的限位上。
 start_state_max_bounds_error: 0.6
 # 反馈姿态若和网格轻微干涉，允许从附近的无碰撞姿态开始规划。
 jiggle_fraction: 0.4

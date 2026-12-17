@@ -19,12 +19,13 @@
   <xacro:property name="joint_velocity" value="1.5"/>
 
   <!--
-    每个轴改这四项，单位是度。RViz 里的关节角和这里一致。
-    sign：+1 正转沿箭头，-1 则把转轴反过来。
-    zero：关节角 0° 相对照片姿态、沿箭头转过的角度。正数让零位朝正方向转。
-    改完重新加载模型。零位要落在 lower 和 upper 之间，挡块相对照片的位置不变。
-    lower、upper：沿箭头量的行程。轴 2、轴 4 的机械上沿是 0°，轴 3 的机械下沿是 0°，
-    各向外放了 1°，避免零位贴在挡块上时被限位卡掉。
+    单位是度。RViz 里的关节角和这里一致。
+    零位 0° 就是模型里各关节角都为 0 的姿态，已经写在 arm.xacro 的关节原点里。
+    对实物时只改 jN_zero_deg，改完重新加载。正数让这个姿态沿箭头再转。
+    jN_lower_deg、jN_upper_deg 是挡块相对这个模型零位的角度，换零位时不要改。
+    模型限位自动等于「挡块 − 零位」，范围会跟着零位走。
+    零位可以贴在挡块上，但不能超出挡块，否则 0° 会被限位夹住。
+    sign：+1 正转沿箭头，-1 把转轴反过来。
     从机械臂后方看，箭头是：轴 1 向左，轴 2 向上，轴 3 向上，轴 4 向下，轴 5 向右，轴 6 顺时针。
   -->
   <xacro:property name="j1_sign" value="1"/>
@@ -33,29 +34,29 @@
   <xacro:property name="j1_upper_deg" value="70"/>
 
   <xacro:property name="j2_sign" value="1"/>
-  <xacro:property name="j2_zero_deg" value="80"/>
-  <xacro:property name="j2_lower_deg" value="-90"/>
-  <xacro:property name="j2_upper_deg" value="90"/>
+  <xacro:property name="j2_zero_deg" value="0"/>
+  <xacro:property name="j2_lower_deg" value="-170"/>
+  <xacro:property name="j2_upper_deg" value="10"/>
 
   <xacro:property name="j3_sign" value="1"/>
-  <xacro:property name="j3_zero_deg" value="-171"/>
-  <xacro:property name="j3_lower_deg" value="-171"/>
-  <xacro:property name="j3_upper_deg" value="-31"/>
+  <xacro:property name="j3_zero_deg" value="0"/>
+  <xacro:property name="j3_lower_deg" value="0"/>
+  <xacro:property name="j3_upper_deg" value="140"/>
 
   <xacro:property name="j4_sign" value="1"/>
-  <xacro:property name="j4_zero_deg" value="90"/>
-  <xacro:property name="j4_lower_deg" value="-90"/>
-  <xacro:property name="j4_upper_deg" value="102"/>
+  <xacro:property name="j4_zero_deg" value="0"/>
+  <xacro:property name="j4_lower_deg" value="-180"/>
+  <xacro:property name="j4_upper_deg" value="12"/>
 
   <xacro:property name="j5_sign" value="1"/>
-  <xacro:property name="j5_zero_deg" value="-85"/>
-  <xacro:property name="j5_lower_deg" value="-175"/>
-  <xacro:property name="j5_upper_deg" value="15"/>
+  <xacro:property name="j5_zero_deg" value="0"/>
+  <xacro:property name="j5_lower_deg" value="-90"/>
+  <xacro:property name="j5_upper_deg" value="100"/>
 
   <xacro:property name="j6_sign" value="1"/>
-  <xacro:property name="j6_zero_deg" value="13"/>
-  <xacro:property name="j6_lower_deg" value="-87"/>
-  <xacro:property name="j6_upper_deg" value="103"/>
+  <xacro:property name="j6_zero_deg" value="0"/>
+  <xacro:property name="j6_lower_deg" value="-100"/>
+  <xacro:property name="j6_upper_deg" value="90"/>
 
   <xacro:property name="joint_zero_rpy" lazy_eval="false" value="${(lambda fabs, cos, sin, sqrt, atan2, hypot, radians, pi, to_float, to_str:
       (lambda rpy_matrix, rot_axis, mul, to_rpy:

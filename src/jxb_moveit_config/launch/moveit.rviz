@@ -27,19 +27,23 @@ Visualization Manager:
     - Class: moveit_rviz_plugin/MotionPlanning
       Enabled: true
       Move Group Namespace: ""
+      MoveIt_Allow_External_Program: true
       Name: MotionPlanning
       Planned Path:
         Loop Animation: false
         Robot Alpha: 0.5
         Robot Color: 150; 50; 150
         Show Robot Collision: false
-        Show Robot Visual: true
+        Show Robot Visual: false
         Show Trail: false
         State Display Time: 0.05
         Trajectory Topic: /display_planned_path
       Planning Request:
+        Goal State Alpha: 0.45
         Interactive Marker Size: 0.12
         Planning Group: arm
+        Query Goal State: true
+        Query Start State: false
       Planning Scene Topic: /monitored_planning_scene
       Robot Description: robot_description
       Scene Geometry:

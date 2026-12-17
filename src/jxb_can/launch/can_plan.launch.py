@@ -38,6 +38,30 @@ def launch_setup(context, *_args, **_kwargs):
             executable="robot_state_publisher",
             parameters=[moveit_config.robot_description, {"use_sim_time": False}],
         ),
+    ]
+    if dry_run:
+        controllers = os.path.join(
+            get_package_share_directory("jxb_description"), "config", "ros2_controllers.yaml")
+        actions.extend([
+            Node(
+                package="controller_manager",
+                executable="ros2_control_node",
+                parameters=[moveit_config.robot_description, controllers, {"use_sim_time": False}],
+                output="screen",
+            ),
+            Node(
+                package="controller_manager",
+                executable="spawner",
+                arguments=[
+                    "joint_state_broadcaster",
+                    "arm_controller",
+                    "--controller-manager-timeout", "30",
+                    "--param-file", controllers,
+                ],
+                output="screen",
+            ),
+        ])
+    actions.extend([
         Node(
             package="moveit_ros_move_group",
             executable="move_group",
@@ -47,8 +71,8 @@ def launch_setup(context, *_args, **_kwargs):
                 {
                     "use_sim_time": False,
                     "publish_robot_description_semantic": True,
-                    "allow_trajectory_execution": False,
-                    "moveit_manage_controllers": False,
+                    "allow_trajectory_execution": dry_run,
+                    "moveit_manage_controllers": dry_run,
                 },
             ],
         ),
@@ -70,7 +94,7 @@ def launch_setup(context, *_args, **_kwargs):
                 "use_sim_time": False,
             }],
         ),
-    ]
+    ])
     if use_rviz:
         rviz_config = os.path.join(
             get_package_share_directory("jxb_moveit_config"), "launch", "moveit.rviz")

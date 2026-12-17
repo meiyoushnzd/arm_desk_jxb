@@ -4,10 +4,8 @@
     Geometry and joint frames come from the SolidWorks export of 桌面机械臂-V2.1.
     desktop_arm.urdf supplies the assembled origins. desktop_arm_preview.urdf
     supplies the six revolute axes. Link names stay link1..link6.
-    Angle 0 is the pose the arm can actually hold: the joint3 and joint4 links
-    are straight, and that line is perpendicular to the joint1–joint2 column.
-    Relative to the SolidWorks assembly this is joint3 +55.612 deg and
-    joint4 +6.15 deg, baked into those origins as a rotation about each axis.
+    Joint origin rotations are the tuned zero pose: every joint angle at 0.
+    geometry.xacro jN_zero_deg nudges that pose along the joint axis.
     Masses are still placeholders: the export has no inertia.
   -->
   <xacro:macro name="inertia_origin" params="mass">
@@ -80,7 +78,7 @@
   <joint name="joint2" type="revolute">
     <parent link="link1"/>
     <child link="link2"/>
-    <origin xyz="0 0 0.088" rpy="${joint_zero_rpy('3.141592653590 0 0', 0, j2_sign, 0, j2_zero_deg)}"/>
+    <origin xyz="0 0 0.088" rpy="${joint_zero_rpy('-3.141592653589 -1.396263401595 -0.000000000001', 0, j2_sign, 0, j2_zero_deg)}"/>
     <axis xyz="0 ${j2_sign} 0"/>
     <limit lower="${j2_lower}" upper="${j2_upper}" effort="${joint_effort}" velocity="${joint_velocity}"/>
     <dynamics damping="0.5" friction="0.1"/>
@@ -97,7 +95,7 @@
   <joint name="joint3" type="revolute">
     <parent link="link2"/>
     <child link="link3"/>
-    <origin xyz="-0.038202599086 0.004000000000 -0.216657705663" rpy="${joint_zero_rpy('3.141592653590 -0.970614779750 3.141592653589', 0, j3_sign, 0, j3_zero_deg)}"/>
+    <origin xyz="-0.038202599086 0.004000000000 -0.216657705663" rpy="${joint_zero_rpy('-0.000000000000 1.127694412429 -0.000000000001', 0, j3_sign, 0, j3_zero_deg)}"/>
     <axis xyz="0 ${j3_sign} 0"/>
     <limit lower="${j3_lower}" upper="${j3_upper}" effort="${joint_effort}" velocity="${joint_velocity}"/>
     <dynamics damping="0.5" friction="0.1"/>
@@ -114,7 +112,7 @@
   <joint name="joint4" type="revolute">
     <parent link="link3"/>
     <child link="link4"/>
-    <origin xyz="0.124254307055 0 0.181551279748" rpy="${joint_zero_rpy('0 0.107337747732 3.141592653590', 0, j4_sign, 0, j4_zero_deg)}"/>
+    <origin xyz="0.124254307055 0 0.181551279748" rpy="${joint_zero_rpy('3.141592653590 1.463458579063 0.000000000000', 0, j4_sign, 0, j4_zero_deg)}"/>
     <axis xyz="0 ${j4_sign} 0"/>
     <limit lower="${j4_lower}" upper="${j4_upper}" effort="${joint_effort}" velocity="${joint_velocity}"/>
     <dynamics damping="0.2" friction="0.05"/>
@@ -131,7 +129,7 @@
   <joint name="joint5" type="revolute">
     <parent link="link4"/>
     <child link="link5"/>
-    <origin xyz="-0.085765915162 0 0.10034170517" rpy="${joint_zero_rpy('0.278046614681 -0.824835892662 2.770906650933', 0, 0, j5_sign, j5_zero_deg)}"/>
+    <origin xyz="-0.085765915162 0 0.10034170517" rpy="${joint_zero_rpy('0.853316471698 0.121864111852 1.465113622253', 0, 0, j5_sign, j5_zero_deg)}"/>
     <axis xyz="0 0 ${j5_sign}"/>
     <limit lower="${j5_lower}" upper="${j5_upper}" effort="${joint_effort}" velocity="${joint_velocity}"/>
     <dynamics damping="0.2" friction="0.05"/>
@@ -148,7 +146,7 @@
   <joint name="joint6" type="revolute">
     <parent link="link5"/>
     <child link="link6"/>
-    <origin xyz="-0.013581988148 0.109158277735 0.0015" rpy="${joint_zero_rpy('0.744427594985 0 1.694584851799', j6_sign, 0, 0, j6_zero_deg)}"/>
+    <origin xyz="-0.013581988148 0.109158277735 0.0015" rpy="${joint_zero_rpy('0.971320397744 -0.000000000000 1.694584851799', j6_sign, 0, 0, j6_zero_deg)}"/>
     <axis xyz="${j6_sign} 0 0"/>
     <limit lower="${j6_lower}" upper="${j6_upper}" effort="${joint_effort}" velocity="${joint_velocity}"/>
     <dynamics damping="0.2" friction="0.05"/>
