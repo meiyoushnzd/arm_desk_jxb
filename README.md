@@ -1,8 +1,8 @@
 # 六轴机械臂 ROS 2 工程
 
-从 `~/desk_jxb` 的 ROS Melodic 工程迁来。目标版本是 **ROS 2 Humble**（Ubuntu 22.04）和 Gazebo Classic 11。关节名仍是 `joint1` … `joint6`，末端仍是 `tool0`。CAN 帧格式没有改。
+从 `~/desk_jxb` 的 ROS Melodic 工程迁来。目标版本是 **ROS 2 Humble**（Ubuntu 22.04）。仿真用 gz-sim（Humble 上是 Gazebo Fortress）。关节名仍是 `joint1` … `joint6`，末端仍是 `tool0`。CAN 帧格式没有改。
 
-这台开发机如果还是 Ubuntu 18.04，上面只有 Melodic，不能在这里 `colcon build`。把本目录拷到 Ubuntu 22.04 后再编译。
+拷到新电脑后再编译。RK3568（Ubuntu 22.04 arm64）的拷贝、安装、CAN 和图形界面见 [docs/10-移植到RK3568.md](docs/10-移植到RK3568.md)。不要把这边的 `build/`、`install/`、`log/` 拷过去。
 
 ## 安装
 
@@ -12,8 +12,8 @@ sudo apt install -y \
   ros-humble-desktop \
   ros-humble-moveit \
   ros-humble-moveit-configs-utils \
-  ros-humble-gazebo-ros-pkgs \
-  ros-humble-gazebo-ros2-control \
+  ros-humble-ros-gz \
+  ros-humble-gz-ros2-control \
   ros-humble-ros2-control \
   ros-humble-ros2-controllers \
   ros-humble-joint-trajectory-controller \
@@ -26,6 +26,7 @@ sudo apt install -y \
   ros-humble-kdl-parser-py \
   ros-humble-urdf-parser-py \
   python3-pykdl \
+  python-is-python3 \
   can-utils
 ```
 

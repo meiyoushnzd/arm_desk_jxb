@@ -1,3 +1,5 @@
+# 这份按较新的 MoveIt 写。Humble 2.5 的参数类型不同，启动时由
+# launch/humble_planning.py 改写成字符串，不要在这里改回一段字符串。
 planning_plugins:
   - ompl_interface/OMPLPlanner
 request_adapters:

@@ -11,9 +11,16 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from moveit_configs_utils import MoveItConfigsBuilder
 
+import os as _os
+import sys as _sys
+
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+from humble_planning import humble_planning
+
 
 def generate_launch_description():
-    moveit_config = MoveItConfigsBuilder("jxb", package_name="jxb_moveit_config").to_moveit_configs()
+    moveit_config = humble_planning(
+        MoveItConfigsBuilder("jxb", package_name="jxb_moveit_config").to_moveit_configs())
     share = get_package_share_directory("jxb_moveit_config")
     rviz_config = os.path.join(share, "launch", "moveit.rviz")
     use_rviz = LaunchConfiguration("use_rviz")

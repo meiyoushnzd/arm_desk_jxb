@@ -92,13 +92,100 @@ def _vision_int(value, name):
     return int(number)
 
 
+DELTA_KEYS = ("dx_mm", "dy_mm", "dz_mm", "droll", "dpitch", "dyaw")
+ABS_KEYS = ("x_mm", "y_mm", "z_mm", "roll", "pitch", "yaw")
+
+
+def _wrap_deg(angle):
+    return (float(angle) + 180.0) % 360.0 - 180.0
+
+
+def _tool_axes(roll_deg, pitch_deg, yaw_deg):
+    """轴 6 的三个方向在基座里的分量。列向量依次是 +X、+Y、+Z。"""
+    quat = tft.quaternion_from_euler(
+        math.radians(float(yaw_deg)),
+        math.radians(float(pitch_deg)),
+        math.radians(float(roll_deg)),
+        "szyx",
+    )
+    matrix = tft.quaternion_matrix(quat)
+    return tuple(tuple(matrix[row][col] for row in range(3)) for col in range(3))
+
+
+def apply_pose_delta(current, delta):
+    """dx、dy、dz 是沿轴 6 的 X、Y、Z 要走的距离。先在轴 6 下组成位移，再转到基座。"""
+    axes = _tool_axes(current["roll"], current["pitch"], current["yaw"])
+
+    def _distance(name):
+        value = delta.get(name)
+        return 0.0 if value is None else float(value)
+
+    dx = _distance("dx_mm")
+    dy = _distance("dy_mm")
+    dz = _distance("dz_mm")
+    shift = tuple(
+        axes[0][row] * dx + axes[1][row] * dy + axes[2][row] * dz
+        for row in range(3)
+    )
+    pose = {
+        "x_mm": float(current["x_mm"]) + shift[0],
+        "y_mm": float(current["y_mm"]) + shift[1],
+        "z_mm": float(current["z_mm"]) + shift[2],
+        "roll": _wrap_deg(float(current["roll"]) + float(delta["droll"])),
+        "pitch": _wrap_deg(float(current["pitch"]) + float(delta["dpitch"])),
+        "yaw": _wrap_deg(float(current["yaw"]) + float(delta["dyaw"])),
+    }
+    for name in ("x_mm", "y_mm", "z_mm"):
+        if abs(pose[name]) > 2000.0:
+            raise ValueError("轴6位移转到基座后 %s 超出 ±2000 毫米" % name)
+    return pose
+
+
 def parse_vision_goal(payload):
-    """视觉套接字的一行目标。姿态单位是度，位置单位是毫米。"""
+    """视觉套接字的一行目标。姿态单位是度，位置单位是毫米。
+
+    带 dx_mm 等字段时是增量，由规划节点加到当前末端位姿上。
+    不带这些字段时，x_mm 等仍是基座下的绝对位姿。
+    """
     if not isinstance(payload, dict):
         raise ValueError("目标必须是一个 JSON 对象")
     seq = _vision_int(payload.get("seq"), "seq")
     if seq < 0 or seq > 2147483647:
         raise ValueError("seq 超出范围")
+    if "execute" not in payload:
+        raise ValueError("缺少 execute，1 才规划并驱动")
+    execute = _vision_int(payload.get("execute"), "execute")
+    if execute not in (0, 1):
+        raise ValueError("execute 只能是 0 或 1")
+    has_delta = any(key in payload for key in DELTA_KEYS)
+    has_absolute = any(key in payload for key in ABS_KEYS)
+    if has_delta and has_absolute:
+        raise ValueError("增量和绝对位置不要写在同一条里")
+    joint_deg = _parse_joint_deg(payload)
+    if has_delta:
+        if joint_deg is not None:
+            raise ValueError("增量和 joint_deg 不要写在同一条里")
+        delta = {}
+        for name in ("dx_mm", "dy_mm", "dz_mm"):
+            if name not in payload or payload[name] is None:
+                delta[name] = None
+                continue
+            delta[name] = _vision_number(payload.get(name), name)
+            if abs(delta[name]) > 2000.0:
+                raise ValueError("%s 单位是毫米，超出 ±2000" % name)
+        for name in ("droll", "dpitch", "dyaw"):
+            delta[name] = _vision_number(payload.get(name, 0), name)
+            if abs(delta[name]) > 360.0:
+                raise ValueError("%s 单位是度，超出 ±360" % name)
+        return {
+            "seq": seq,
+            "relative": True,
+            "delta": delta,
+            "execute": execute,
+            "joint_deg": None,
+        }
+    if not has_absolute:
+        raise ValueError("缺少位置。绝对位置用 x_mm，增量用 dx_mm")
     x_mm = _vision_number(payload.get("x_mm"), "x_mm")
     y_mm = _vision_number(payload.get("y_mm"), "y_mm")
     z_mm = _vision_number(payload.get("z_mm"), "z_mm")
@@ -111,25 +198,9 @@ def parse_vision_goal(payload):
     for name, number in (("roll", roll), ("pitch", pitch), ("yaw", yaw)):
         if abs(number) > 360.0:
             raise ValueError("%s 单位是度，超出 ±360" % name)
-    if "execute" not in payload:
-        raise ValueError("缺少 execute，1 才规划并驱动")
-    execute = _vision_int(payload.get("execute"), "execute")
-    if execute not in (0, 1):
-        raise ValueError("execute 只能是 0 或 1")
-    # 可选。带上 6 个电机角度时按关节规划，逆解不能再改轴角。
-    joint_deg = None
-    if "joint_deg" in payload and payload["joint_deg"] is not None:
-        raw = payload["joint_deg"]
-        if not isinstance(raw, list) or len(raw) != 6:
-            raise ValueError("joint_deg 必须是 6 个数")
-        joint_deg = []
-        for index, item in enumerate(raw):
-            number = _vision_number(item, "joint_deg[%d]" % index)
-            if abs(number) > 360.0:
-                raise ValueError("joint_deg[%d] 超出 ±360" % index)
-            joint_deg.append(number)
     return {
         "seq": seq,
+        "relative": False,
         "x_mm": x_mm,
         "y_mm": y_mm,
         "z_mm": z_mm,
@@ -139,6 +210,21 @@ def parse_vision_goal(payload):
         "execute": execute,
         "joint_deg": joint_deg,
     }
+
+
+def _parse_joint_deg(payload):
+    if "joint_deg" not in payload or payload["joint_deg"] is None:
+        return None
+    raw = payload["joint_deg"]
+    if not isinstance(raw, list) or len(raw) != 6:
+        raise ValueError("joint_deg 必须是 6 个数")
+    joint_deg = []
+    for index, item in enumerate(raw):
+        number = _vision_number(item, "joint_deg[%d]" % index)
+        if abs(number) > 360.0:
+            raise ValueError("joint_deg[%d] 超出 ±360" % index)
+        joint_deg.append(number)
+    return joint_deg
 
 
 def vision_line(payload):
@@ -926,8 +1012,9 @@ class PosePlanner(Node):
 
     def _update_vision_state(self, snap, fresh):
         if self.dry_run:
-            joints = [0.0] * 6
-            joint_deg = [0.0] * 6
+            with self.shown_lock:
+                joints = list(self.shown_joints)
+            joint_deg = [math.degrees(item) for item in joints]
             usable = True
         elif fresh:
             joints = self._urdf_joints(snap)
@@ -961,23 +1048,63 @@ class PosePlanner(Node):
         with self.vision_state_lock:
             return dict(self.vision_state)
 
+    def _vision_result(self, goal, ok, sent, joint_deg, message):
+        payload = {
+            "seq": goal["seq"],
+            "ok": 1 if ok else 0,
+            "sent": 1 if sent else 0,
+            "joint_deg": [round(item, 2) for item in joint_deg],
+            "message": message,
+        }
+        if "x_mm" in goal:
+            payload.update({
+                "x_mm": round(goal["x_mm"], 1),
+                "y_mm": round(goal["y_mm"], 1),
+                "z_mm": round(goal["z_mm"], 1),
+                "roll": round(goal["roll"], 2),
+                "pitch": round(goal["pitch"], 2),
+                "yaw": round(goal["yaw"], 2),
+            })
+        return payload
+
+    def _resolve_delta(self, goal):
+        current = self.vision_state_payload()
+        if current.get("fresh") != 1 or "x_mm" not in current:
+            return None, "没有当前末端位置，增量没有执行"
+        try:
+            pose = apply_pose_delta(current, goal["delta"])
+        except ValueError as exc:
+            return None, str(exc)
+        delta = goal["delta"]
+
+        def _distance_text(value):
+            return 0.0 if value is None else value
+
+        self.get_logger().info(
+            "视觉序号 %d 沿轴6移动 mm：%.1f, %.1f, %.1f  姿态增量(度)：%.2f, %.2f, %.2f"
+            % (
+                goal["seq"],
+                _distance_text(delta["dx_mm"]),
+                _distance_text(delta["dy_mm"]),
+                _distance_text(delta["dz_mm"]),
+                delta["droll"], delta["dpitch"], delta["dyaw"],
+            )
+        )
+        resolved = dict(goal)
+        resolved.update(pose)
+        resolved["relative"] = False
+        return resolved, None
+
     def on_vision_goal(self, goal):
         if not goal["execute"]:
-            return {
-                "seq": goal["seq"],
-                "ok": 1,
-                "sent": 0,
-                "joint_deg": [],
-                "message": "已缓存，未运动",
-            }
+            return self._vision_result(goal, True, False, [], "已缓存，未运动")
         if goal["seq"] == self.vision_seq:
-            return {
-                "seq": goal["seq"],
-                "ok": 1,
-                "sent": 0,
-                "joint_deg": [],
-                "message": "序号未变，不重复运动",
-            }
+            return self._vision_result(goal, True, False, [], "序号未变，不重复运动")
+        if goal.get("relative"):
+            seq = goal["seq"]
+            goal, error = self._resolve_delta(goal)
+            if error:
+                return self._vision_result({"seq": seq}, False, False, [], error)
         pose = Pose()
         pose.position.x = goal["x_mm"] / 1000.0
         pose.position.y = goal["y_mm"] / 1000.0
@@ -1013,13 +1140,13 @@ class PosePlanner(Node):
             self.motion_state = 2
         elif not response.success:
             self.motion_state = 4
-        return {
-            "seq": goal["seq"],
-            "ok": 1 if response.success else 0,
-            "sent": 1 if response.sent else 0,
-            "joint_deg": [round(item, 2) for item in response.joint_deg],
-            "message": response.message,
-        }
+        return self._vision_result(
+            goal,
+            response.success,
+            response.sent,
+            response.joint_deg,
+            response.message,
+        )
 
     def handle_topic(self, msg):
         pose = msg.pose

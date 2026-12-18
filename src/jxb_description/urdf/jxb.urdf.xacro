@@ -6,6 +6,17 @@
   -->
   <xacro:arg name="use_gazebo" default="false"/>
   <xacro:arg name="ros2_control_hardware_plugin" default="mock_components/GenericSystem"/>
+  <!--
+    payload:=false 时不装负载，碰撞只有工具本体。
+    payload_shape:=mesh 用原来的负载模型。
+    payload_shape:=box 时，长宽高单位米。长是沿工具 +X 的厚度，宽沿 Y，高沿 Z。
+    盒子内侧面贴在轴 6 端面 x=0.021，再沿 +X 往外长。
+  -->
+  <xacro:arg name="payload" default="true"/>
+  <xacro:arg name="payload_shape" default="mesh"/>
+  <xacro:arg name="payload_length" default="0.008"/>
+  <xacro:arg name="payload_width" default="0.485"/>
+  <xacro:arg name="payload_height" default="0.676"/>
 
   <xacro:include filename="$(find jxb_description)/urdf/geometry.xacro"/>
   <xacro:include filename="$(find jxb_description)/urdf/arm.xacro"/>

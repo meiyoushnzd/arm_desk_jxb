@@ -17,6 +17,7 @@ install(PROGRAMS
   scripts/random_move.py
   scripts/dance.py
   scripts/vision_socket_test.py
+  scripts/move_tool.py
   scripts/test_can_codec.py
   DESTINATION lib/${PROJECT_NAME}
 )

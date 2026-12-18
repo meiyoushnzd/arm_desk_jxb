@@ -136,26 +136,57 @@
   </joint>
 
   <!--
-    Mesh stays in the SolidWorks orientation. The link frame is turned so +X
-    lies on the exported motor axis (-0.165324304743, 0.981732748609, 0.0941736936179).
+    At angle 0, link6 and tool0 are parallel to the base: +X forward, +Y left, +Z up.
+    The mesh rpy keeps the SolidWorks shape. The revolute axis is the motor
+    centerline written in this aligned frame.
   -->
   <link name="link6">
-    <xacro:mesh_link visual="link6.stl" collision="link6.stl" color="color_link6" rpy="-0.111490950870 0.094313451565 -1.737631520234"/>
+    <xacro:mesh_link visual="link6.stl" collision="link6.stl" color="color_link6" rpy="2.780615668583 -1.047448839734 1.919838907809"/>
     <xacro:inertia_origin mass="${m_link6}"/>
   </link>
   <joint name="joint6" type="revolute">
     <parent link="link5"/>
     <child link="link6"/>
-    <origin xyz="-0.013581988148 0.109158277735 0.0015" rpy="${joint_zero_rpy('0.971320397744 -0.000000000000 1.694584851799', j6_sign, 0, 0, j6_zero_deg)}"/>
-    <axis xyz="${j6_sign} 0 0"/>
+    <origin xyz="-0.013581988148 0.109158277735 0.0015" rpy="${joint_zero_rpy('-3.141592653589 0.013946163001 1.731930776709', j6_sign * 0.999205543647, j6_sign * 0.037337244342, j6_sign * -0.013935986890, j6_zero_deg)}"/>
+    <axis xyz="${j6_sign * 0.999205543647} ${j6_sign * 0.037337244342} ${j6_sign * -0.013935986890}"/>
     <limit lower="${j6_lower}" upper="${j6_upper}" effort="${joint_effort}" velocity="${joint_velocity}"/>
     <dynamics damping="0.2" friction="0.05"/>
   </joint>
 
-  <!-- Frame matches link6. Mesh keeps the exported pose. -->
+  <!--
+    负载装在 link6 上。默认用原来的模型，网格方向单独转回 SolidWorks 外形。
+    改了长宽高才换成盒子。盒子仍沿电机轴线往外长，不是沿对齐后的 +X。
+    无负载时连杆还在，但没有外形，碰撞只算工具本体。
+  -->
+  <xacro:property name="payload_length" value="$(arg payload_length)"/>
+  <xacro:property name="payload_width" value="$(arg payload_width)"/>
+  <xacro:property name="payload_height" value="$(arg payload_height)"/>
+  <xacro:property name="payload_shape" value="$(arg payload_shape)"/>
   <link name="display_payload_link">
-    <xacro:mesh_link visual="display_payload_link.stl" collision="display_payload_link.stl" color="color_payload" rpy="-0.111490950870 0.094313451565 -1.737631520234"/>
-    <xacro:inertia_origin mass="${m_payload}"/>
+    <xacro:if value="$(arg payload)">
+      <xacro:if value="${payload_shape == 'mesh'}">
+        <xacro:mesh_link visual="display_payload_link.stl" collision="display_payload_link.stl" color="color_payload" rpy="2.780615668583 -1.047448839734 1.919838907809"/>
+      </xacro:if>
+      <xacro:if value="${payload_shape == 'box'}">
+        <visual>
+          <origin xyz="${(0.021 + float(payload_length) / 2) * 0.999205543647} ${(0.021 + float(payload_length) / 2) * 0.037337244342} ${(0.021 + float(payload_length) / 2) * -0.013935986890}" rpy="-2.169751510837 0.013936438018 0.037349553634"/>
+          <geometry>
+            <box size="${payload_length} ${payload_width} ${payload_height}"/>
+          </geometry>
+          <material name="color_payload"/>
+        </visual>
+        <collision>
+          <origin xyz="${(0.021 + float(payload_length) / 2) * 0.999205543647} ${(0.021 + float(payload_length) / 2) * 0.037337244342} ${(0.021 + float(payload_length) / 2) * -0.013935986890}" rpy="-2.169751510837 0.013936438018 0.037349553634"/>
+          <geometry>
+            <box size="${payload_length} ${payload_width} ${payload_height}"/>
+          </geometry>
+        </collision>
+      </xacro:if>
+      <xacro:inertia_origin mass="${m_payload}"/>
+    </xacro:if>
+    <xacro:unless value="$(arg payload)">
+      <xacro:inertia_origin mass="0.001"/>
+    </xacro:unless>
   </link>
   <joint name="payload_fixed" type="fixed">
     <parent link="link6"/>
