@@ -19,6 +19,10 @@ install(PROGRAMS
   scripts/vision_socket_test.py
   scripts/move_tool.py
   scripts/test_can_codec.py
+  scripts/face_track.py
+  scripts/track_self_test.py
+  scripts/fake_face_keys.py
+  scripts/test_face_track.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

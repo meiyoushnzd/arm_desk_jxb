@@ -140,6 +140,8 @@ def launch_setup(context, *_args, **_kwargs):
                 "max_delta_deg": max_delta,
                 "joint_sign": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
                 "vision_socket": vision_socket,
+                "camera_hfov_deg": float(LaunchConfiguration("camera_hfov_deg").perform(context)),
+                "camera_vfov_deg": float(LaunchConfiguration("camera_vfov_deg").perform(context)),
                 "use_sim_time": False,
             }],
         ),
@@ -171,5 +173,9 @@ def generate_launch_description():
                               description="屏幕宽度，米。默认 0.485 时用原来的模型"),
         DeclareLaunchArgument("payload_height", default_value="0.676",
                               description="屏幕高度，米。默认 0.676 时用原来的模型"),
+        DeclareLaunchArgument("camera_hfov_deg", default_value="70.0",
+                              description="相机水平视场角，度"),
+        DeclareLaunchArgument("camera_vfov_deg", default_value="55.0",
+                              description="相机垂直视场角，度"),
         OpaqueFunction(function=launch_setup),
     ])

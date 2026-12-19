@@ -97,4 +97,17 @@
   <xacro:property name="j5_upper" value="${(max(j5_lower_deg, j5_upper_deg) - j5_zero_deg) * pi/180}"/>
   <xacro:property name="j6_lower" value="${(min(j6_lower_deg, j6_upper_deg) - j6_zero_deg) * pi/180}"/>
   <xacro:property name="j6_upper" value="${(max(j6_lower_deg, j6_upper_deg) - j6_zero_deg) * pi/180}"/>
+
+  <!--
+    相机光心在 tool0 / 轴 6 坐标系里的位置，单位米。
+    轴 6 零位时 +X 朝前、+Y 朝左、+Z 朝上。相机光轴沿 +X。
+    不带载：装在轴 6 法兰顶边中点，方块坐在法兰上沿。
+    带载：装在显示器正面、法兰上方偏左，方块贴在屏面上。
+    视场角单位是度，换成实际相机后再改。
+  -->
+  <xacro:property name="camera_bare_xyz" value="0.021 0.000 0.066"/>
+  <xacro:property name="camera_payload_xyz" value="0.063 0.059 0.175"/>
+  <xacro:property name="camera_rpy" value="0 0 0"/>
+  <xacro:property name="camera_hfov_deg" value="70"/>
+  <xacro:property name="camera_vfov_deg" value="55"/>
 </robot>

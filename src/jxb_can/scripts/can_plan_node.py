@@ -12,6 +12,8 @@
 一行一个 JSON 目标，并收到一行结果。规划节点同时按 100 ms 推送当前末端和六轴角度。
 
 默认只下发规划终点的六个角度。机械臂自己的位置环负责从当前角走到目标角。
+人脸跟踪走另一条周期指令：视觉连续发送人脸位置，本节点按固定周期改六轴，
+让相机一直对着人脸。
 """
 
 import json
@@ -28,6 +30,7 @@ import rclpy
 import tf_transformations as tft
 from control_msgs.action import FollowJointTrajectory
 from geometry_msgs.msg import Pose, PoseStamped
+from interactive_markers import InteractiveMarkerServer
 from jxb_can.srv import PlanPose
 from moveit_msgs.msg import (
     Constraints,
@@ -48,10 +51,12 @@ from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPo
 from sensor_msgs.msg import JointState
 from shape_msgs.msg import SolidPrimitive
 from std_msgs.msg import Empty, Float64MultiArray, String
-from trajectory_msgs.msg import JointTrajectory
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
+from visualization_msgs.msg import InteractiveMarker, InteractiveMarkerControl, InteractiveMarkerFeedback, Marker
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import can_codec
+import face_track
 from can_codec import JOINTS
 
 
@@ -94,6 +99,15 @@ def _vision_int(value, name):
 
 DELTA_KEYS = ("dx_mm", "dy_mm", "dz_mm", "droll", "dpitch", "dyaw")
 ABS_KEYS = ("x_mm", "y_mm", "z_mm", "roll", "pitch", "yaw")
+# 照片零位的末端。位置毫米，姿态度。客户端发 home=1 时用这一组，不再自带坐标。
+HOME_POSE = {
+    "x_mm": 25.7,
+    "y_mm": 0.1,
+    "z_mm": 409.0,
+    "roll": 0.04,
+    "pitch": 0.14,
+    "yaw": -0.01,
+}
 
 
 def _wrap_deg(angle):
@@ -141,11 +155,47 @@ def apply_pose_delta(current, delta):
     return pose
 
 
+def parse_vision_track(payload):
+    if not isinstance(payload, dict):
+        raise ValueError("目标必须是一个 JSON 对象")
+    kind = payload.get("type")
+    seq = _vision_int(payload.get("seq"), "seq")
+    if seq < 0 or seq > 2147483647:
+        raise ValueError("seq 超出范围")
+    if kind == "track_stop":
+        return {"kind": "track_stop", "seq": seq, "execute": 0}
+    if "execute" not in payload:
+        raise ValueError("缺少 execute，1 才开始跟踪")
+    execute = _vision_int(payload.get("execute"), "execute")
+    if execute not in (0, 1):
+        raise ValueError("execute 只能是 0 或 1")
+    lost = payload.get("lost", 0)
+    if isinstance(lost, bool):
+        raise ValueError("lost 只能是 0 或 1")
+    lost = _vision_int(lost, "lost")
+    if lost not in (0, 1):
+        raise ValueError("lost 只能是 0 或 1")
+    hold = payload.get("hold_distance_mm")
+    if hold is not None:
+        hold = _vision_number(hold, "hold_distance_mm")
+        if hold < 50.0 or hold > 2000.0:
+            raise ValueError("hold_distance_mm 应在 50～2000 毫米")
+    return {
+        "kind": "track",
+        "seq": seq,
+        "execute": execute,
+        "lost": lost,
+        "hold_distance_mm": hold,
+        "raw": payload,
+    }
+
+
 def parse_vision_goal(payload):
     """视觉套接字的一行目标。姿态单位是度，位置单位是毫米。
 
     带 dx_mm 等字段时是增量，由规划节点加到当前末端位姿上。
     不带这些字段时，x_mm 等仍是基座下的绝对位姿。
+    home 为 1 时用固定零位，客户端不用再写坐标。
     """
     if not isinstance(payload, dict):
         raise ValueError("目标必须是一个 JSON 对象")
@@ -159,9 +209,25 @@ def parse_vision_goal(payload):
         raise ValueError("execute 只能是 0 或 1")
     has_delta = any(key in payload for key in DELTA_KEYS)
     has_absolute = any(key in payload for key in ABS_KEYS)
+    has_home = "home" in payload
+    joint_deg = _parse_joint_deg(payload)
+    if has_home:
+        home = _vision_int(payload.get("home"), "home")
+        if home != 1:
+            raise ValueError("home 只能是 1")
+        if has_delta or has_absolute or joint_deg is not None:
+            raise ValueError("回零不要和位置、增量或 joint_deg 写在同一条里")
+        goal = {
+            "seq": seq,
+            "relative": False,
+            "home": 1,
+            "execute": execute,
+            "joint_deg": None,
+        }
+        goal.update(HOME_POSE)
+        return goal
     if has_delta and has_absolute:
         raise ValueError("增量和绝对位置不要写在同一条里")
-    joint_deg = _parse_joint_deg(payload)
     if has_delta:
         if joint_deg is not None:
             raise ValueError("增量和 joint_deg 不要写在同一条里")
@@ -185,7 +251,7 @@ def parse_vision_goal(payload):
             "joint_deg": None,
         }
     if not has_absolute:
-        raise ValueError("缺少位置。绝对位置用 x_mm，增量用 dx_mm")
+        raise ValueError("缺少位置。绝对位置用 x_mm，增量用 dx_mm，回零用 home")
     x_mm = _vision_number(payload.get("x_mm"), "x_mm")
     y_mm = _vision_number(payload.get("y_mm"), "y_mm")
     z_mm = _vision_number(payload.get("z_mm"), "z_mm")
@@ -384,14 +450,31 @@ class VisionServer(object):
         else:
             seq = int(seq)
         try:
-            goal = parse_vision_goal(payload)
+            if isinstance(payload, dict) and payload.get("type") in ("track", "track_stop"):
+                goal = parse_vision_track(payload)
+            else:
+                goal = parse_vision_goal(payload)
+                goal["kind"] = "pose"
         except ValueError as exc:
+            if isinstance(payload, dict) and payload.get("type") in ("track", "track_stop"):
+                return vision_line({
+                    "type": "track_ack",
+                    "seq": seq,
+                    "ok": 0,
+                    "sent": 0,
+                    "tracking": 0,
+                    "joint_deg": [],
+                    "message": str(exc),
+                })
             return self._error(seq, str(exc))
         try:
             result = self.on_goal(goal)
         except Exception as exc:
             return self._error(goal["seq"], "规划异常：%s" % exc)
-        payload = {"type": "result"}
+        if goal.get("kind") in ("track", "track_stop"):
+            payload = {"type": "track_ack"}
+        else:
+            payload = {"type": "result"}
         payload.update(result)
         return vision_line(payload)
 
@@ -409,6 +492,13 @@ LATCH = QoSProfile(
     depth=1,
     durability=DurabilityPolicy.TRANSIENT_LOCAL,
     reliability=ReliabilityPolicy.RELIABLE,
+    history=HistoryPolicy.KEEP_LAST,
+)
+# arm_controller 的 ~/joint_trajectory 是 BEST_EFFORT、深度 1。
+STREAM = QoSProfile(
+    depth=1,
+    durability=DurabilityPolicy.VOLATILE,
+    reliability=ReliabilityPolicy.BEST_EFFORT,
     history=HistoryPolicy.KEEP_LAST,
 )
 
@@ -577,6 +667,11 @@ class PosePlanner(Node):
         self.declare_parameter("joint_offset_deg", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
         self.declare_parameter("robot_description", "")
         self.declare_parameter("vision_socket", VISION_SOCKET)
+        self.declare_parameter("camera_hfov_deg", 70.0)
+        self.declare_parameter("camera_vfov_deg", 55.0)
+        self.declare_parameter("track_period", 0.05)
+        self.declare_parameter("track_timeout", 0.35)
+        self.declare_parameter("track_hold_timeout", 0.80)
 
         self.dry_run = bool(self.get_parameter("dry_run").value)
         self.interface = str(self.get_parameter("can_interface").value)
@@ -625,10 +720,30 @@ class PosePlanner(Node):
         self.vision = None
         self.fk_solver = None
         self._kdl = None
+        self.tracker = None
+        self.track_lock = threading.Lock()
+        self.tracking = False
+        self.track_face = None
+        self.track_stamp = 0.0
+        self.track_hold_m = None
+        self.track_seq = None
+        self.track_auto = False
+        self.track_info = {}
+        self.track_lost = False
+        self.track_source = None
+        self.marker_dragging = False
+        self.face_marker_xyz = None
+        self.face_server = None
+        self.camera_hfov_deg = float(self.get_parameter("camera_hfov_deg").value)
+        self.camera_vfov_deg = float(self.get_parameter("camera_vfov_deg").value)
+        self.track_period = float(self.get_parameter("track_period").value)
+        self.track_timeout = float(self.get_parameter("track_timeout").value)
+        self.track_hold_timeout = float(self.get_parameter("track_hold_timeout").value)
         self.joint_pub = self.create_publisher(JointState, "/joint_states", 10)
         self.shown_joints = [0.0] * 6
         self.shown_lock = threading.Lock()
         self.follow_client = None
+        self.model_traj_pub = None
         self.deg_pub = self.create_publisher(Float64MultiArray, "/jxb/planned_joints_deg", LATCH)
         self.traj_pub = self.create_publisher(JointTrajectory, "/jxb/planned_trajectory", LATCH)
         self.display_pub = self.create_publisher(DisplayTrajectory, "/display_planned_path", LATCH)
@@ -650,9 +765,13 @@ class PosePlanner(Node):
             self.get_logger().info(
                 "CAN %s 已打开。波特率需为 250 kbit/s。位置指令 0x210，反馈 0x300。" % self.interface)
         else:
-            self.get_logger().info("dry_run：不打开 CAN。规划成功后，模型臂会走到目标并停住。")
+            self.get_logger().info("dry_run：不打开 CAN。模型会动，本应发出的 CAN 指令只打印、不发送。")
             self.follow_client = ActionClient(
                 self, FollowJointTrajectory, "/arm_controller/follow_joint_trajectory")
+            # 跟踪每 50 ms 更新一次目标。动作接口会为每条短轨迹建一个 goal，
+            # 连续运行会把 ros2_control 的堆打坏。话题接口直接替换当前轨迹。
+            self.model_traj_pub = self.create_publisher(
+                JointTrajectory, "/arm_controller/joint_trajectory", STREAM)
             self.create_subscription(
                 JointState, "/joint_states", self._remember_joints, 10, callback_group=self.group)
         self.create_service(PlanPose, "~/plan_pose", self.handle_plan, callback_group=self.group)
@@ -667,6 +786,8 @@ class PosePlanner(Node):
         self.create_timer(0.05, self.publish_joints, callback_group=self.group)
         self.create_timer(0.1, self.publish_end_pose, callback_group=self.group)
         self.create_timer(0.5, self.publish_status, callback_group=self.group)
+        self.create_timer(max(self.track_period, 0.02), self.track_cycle, callback_group=self.group)
+        self.create_timer(0.2, self._ensure_face_marker, callback_group=self.group)
         self.get_logger().info("服务已就绪：/jxb_can/plan_pose")
 
     def _six_floats(self, name):
@@ -840,6 +961,19 @@ class PosePlanner(Node):
         self._kdl_chain = chain
         self._kdl = PyKDL
         self.fk_solver = PyKDL.ChainFkSolverPos_recursive(chain)
+        try:
+            self.tracker = face_track.FaceTracker(
+                xml,
+                hfov_deg=self.camera_hfov_deg,
+                vfov_deg=self.camera_vfov_deg,
+            )
+            self.get_logger().info(
+                "人脸跟踪已就绪。相机视场 %.0f° x %.0f°。"
+                % (self.camera_hfov_deg, self.camera_vfov_deg)
+            )
+        except Exception as exc:
+            self.tracker = None
+            self.get_logger().warning("人脸跟踪未就绪：%s" % exc)
 
     def _on_perception(self, parsed):
         now = time.time()
@@ -1041,6 +1175,22 @@ class PosePlanner(Node):
                     "pitch": round(math.degrees(pitch), 2),
                     "yaw": round(math.degrees(yaw), 2),
                 })
+            camera = self._camera_protocol(joints)
+            if camera is not None:
+                payload.update(camera)
+            with self.track_lock:
+                payload["tracking"] = 1 if self.tracking else 0
+                payload["face_in_fov"] = 1 if self.track_info.get("in_fov") else 0
+                if "look_rad" in self.track_info:
+                    payload["look_err_deg"] = round(math.degrees(self.track_info["look_rad"]), 2)
+                payload["track_lost"] = 1 if self.track_lost else 0
+                face = None if self.track_face is None else list(self.track_face)
+                marker = None if self.face_marker_xyz is None else list(self.face_marker_xyz)
+            show = face if face is not None else marker
+            if show is not None:
+                payload["face_x_mm"] = round(show[0] * 1000.0, 1)
+                payload["face_y_mm"] = round(show[1] * 1000.0, 1)
+                payload["face_z_mm"] = round(show[2] * 1000.0, 1)
         with self.vision_state_lock:
             self.vision_state = payload
 
@@ -1095,7 +1245,316 @@ class PosePlanner(Node):
         resolved["relative"] = False
         return resolved, None
 
+    def _camera_protocol(self, joints):
+        if self.tracker is None:
+            return None
+        position, rotation = self.tracker.camera_pose(joints)
+        matrix = tft.identity_matrix()
+        for row in range(3):
+            for col in range(3):
+                matrix[row][col] = float(rotation[row, col])
+        quat = tft.quaternion_from_matrix(matrix)
+        yaw, pitch, roll = tft.euler_from_quaternion(quat, "szyx")
+        return {
+            "cam_x_mm": round(float(position[0]) * 1000.0, 1),
+            "cam_y_mm": round(float(position[1]) * 1000.0, 1),
+            "cam_z_mm": round(float(position[2]) * 1000.0, 1),
+            "cam_roll": round(math.degrees(roll), 2),
+            "cam_pitch": round(math.degrees(pitch), 2),
+            "cam_yaw": round(math.degrees(yaw), 2),
+        }
+
+    def _track_joints(self):
+        if self.dry_run:
+            with self.shown_lock:
+                return list(self.shown_joints), None
+        snap = self.arm.snapshot()
+        if not self._feedback_fresh(snap):
+            return None, "没有新鲜的轴反馈"
+        joints = [
+            can_codec.centi_to_rad(snap["centi"][i], self.signs[i], self.offsets[i]) for i in range(6)
+        ]
+        return joints, None
+
+    def _track_ack(self, seq, ok, tracking, message, extra=None):
+        payload = {
+            "seq": seq,
+            "ok": 1 if ok else 0,
+            "sent": 0,
+            "tracking": 1 if tracking else 0,
+            "joint_deg": [],
+            "message": message,
+        }
+        if extra:
+            payload.update(extra)
+        return payload
+
+    def stop_tracking(self, reason):
+        with self.track_lock:
+            was = self.tracking
+            self.tracking = False
+            self.track_lost = False
+            self.track_auto = False
+            self.track_source = None
+        if was:
+            self.get_logger().info("停止人脸跟踪：%s" % reason)
+
+    def _face_color(self, marker, red, green, blue, alpha=1.0):
+        marker.color.r = float(red)
+        marker.color.g = float(green)
+        marker.color.b = float(blue)
+        marker.color.a = float(alpha)
+        return marker
+
+    def _face_sphere(self, xyz, diameter, red, green, blue):
+        marker = Marker()
+        marker.type = Marker.SPHERE
+        marker.pose.position.x = float(xyz[0])
+        marker.pose.position.y = float(xyz[1])
+        marker.pose.position.z = float(xyz[2])
+        marker.pose.orientation.w = 1.0
+        marker.scale.x = float(diameter)
+        marker.scale.y = float(diameter)
+        marker.scale.z = float(diameter)
+        return self._face_color(marker, red, green, blue)
+
+    def _move_control(self, name, x, y, z):
+        control = InteractiveMarkerControl()
+        control.name = name
+        control.orientation.w = 1.0
+        control.orientation.x = float(x)
+        control.orientation.y = float(y)
+        control.orientation.z = float(z)
+        norm = math.sqrt(control.orientation.x ** 2 + control.orientation.y ** 2 + control.orientation.z ** 2 + control.orientation.w ** 2)
+        control.orientation.x /= norm
+        control.orientation.y /= norm
+        control.orientation.z /= norm
+        control.orientation.w /= norm
+        control.interaction_mode = InteractiveMarkerControl.MOVE_AXIS
+        return control
+
+    def _default_face_xyz(self):
+        joints, _error = self._track_joints()
+        if joints is None or self.tracker is None:
+            return [0.70, 0.0, 0.55]
+        position, rotation = self.tracker.camera_pose(joints)
+        face = position + rotation[:, 0] * 0.70
+        return [float(face[0]), float(face[1]), float(face[2])]
+
+    def _ensure_face_marker(self):
+        if self.face_server is not None or self.tracker is None:
+            return
+        joints, _error = self._track_joints()
+        if joints is None and self.dry_run:
+            return
+        xyz = self._default_face_xyz()
+        server = InteractiveMarkerServer(self, "fake_face")
+        marker = InteractiveMarker()
+        marker.header.frame_id = "world"
+        marker.name = "fake_face"
+        marker.description = "假人脸，拖动后机械臂跟踪"
+        marker.scale = 0.28
+        marker.pose.position.x = xyz[0]
+        marker.pose.position.y = xyz[1]
+        marker.pose.position.z = xyz[2]
+        marker.pose.orientation.w = 1.0
+
+        visual = InteractiveMarkerControl()
+        visual.always_visible = True
+        visual.interaction_mode = InteractiveMarkerControl.MOVE_3D
+        visual.markers.append(self._face_sphere((0.0, 0.0, 0.0), 0.14, 0.96, 0.80, 0.62))
+        visual.markers.append(self._face_sphere((0.045, 0.032, 0.025), 0.028, 0.12, 0.12, 0.14))
+        visual.markers.append(self._face_sphere((0.045, -0.032, 0.025), 0.028, 0.12, 0.12, 0.14))
+        visual.markers.append(self._face_sphere((0.062, 0.0, -0.005), 0.024, 0.90, 0.62, 0.48))
+        marker.controls.append(visual)
+        marker.controls.append(self._move_control("move_x", 1.0, 0.0, 0.0))
+        marker.controls.append(self._move_control("move_y", 0.0, 0.0, 1.0))
+        marker.controls.append(self._move_control("move_z", 0.0, 1.0, 0.0))
+        server.insert(marker, feedback_callback=self._on_face_marker)
+        server.applyChanges()
+        self.face_server = server
+        self.face_marker_xyz = xyz
+        self.get_logger().info(
+            "假人脸已放到 RViz：mm %.1f %.1f %.1f。用 Interact 工具拖动它，机械臂会跟踪。"
+            % (xyz[0] * 1000.0, xyz[1] * 1000.0, xyz[2] * 1000.0)
+        )
+
+    def _set_face_marker(self, xyz):
+        self.face_marker_xyz = [float(xyz[0]), float(xyz[1]), float(xyz[2])]
+        if self.face_server is None:
+            return
+        pose = Pose()
+        pose.position.x = self.face_marker_xyz[0]
+        pose.position.y = self.face_marker_xyz[1]
+        pose.position.z = self.face_marker_xyz[2]
+        pose.orientation.w = 1.0
+        self.face_server.setPose("fake_face", pose)
+        self.face_server.applyChanges()
+
+    def _on_face_marker(self, feedback):
+        if feedback.marker_name != "fake_face":
+            return
+        if feedback.event_type == InteractiveMarkerFeedback.MOUSE_DOWN:
+            self.marker_dragging = True
+            return
+        if feedback.event_type == InteractiveMarkerFeedback.MOUSE_UP:
+            self.marker_dragging = False
+        if feedback.event_type not in (
+            InteractiveMarkerFeedback.POSE_UPDATE,
+            InteractiveMarkerFeedback.MOUSE_UP,
+        ):
+            return
+        face = [
+            float(feedback.pose.position.x),
+            float(feedback.pose.position.y),
+            float(feedback.pose.position.z),
+        ]
+        self.face_marker_xyz = face
+        joints, _error = self._track_joints()
+        with self.track_lock:
+            first = not self.tracking or self.track_source != "marker"
+            self.tracking = True
+            self.track_face = face
+            self.track_stamp = time.time()
+            self.track_lost = False
+            self.track_source = "marker"
+            if first or self.track_hold_m is None:
+                if joints is not None and self.tracker is not None:
+                    self.track_hold_m = self.tracker.observe(joints, face)["range_m"]
+        if first:
+            self.get_logger().info(
+                "开始跟踪拖动的假人脸，mm：%.1f %.1f %.1f"
+                % (face[0] * 1000.0, face[1] * 1000.0, face[2] * 1000.0)
+            )
+
+    def on_vision_track(self, goal):
+        if self.tracker is None:
+            return self._track_ack(goal["seq"], False, False, "相机运动学还没就绪")
+        if goal["kind"] == "track_stop" or not goal["execute"]:
+            self.stop_tracking("视觉要求停止")
+            return self._track_ack(goal["seq"], True, False, "已停止跟踪")
+        joints, error = self._track_joints()
+        camera_xyz = None
+        camera_rotation = None
+        if joints is not None:
+            camera_xyz, camera_rotation = self.tracker.camera_pose(joints)
+        if self.marker_dragging:
+            return self._track_ack(goal["seq"], True, True, "正在拖动假人脸，这一帧先不改目标")
+        if goal.get("lost"):
+            with self.track_lock:
+                self.tracking = True
+                self.track_seq = goal["seq"]
+                self.track_lost = True
+            return self._track_ack(goal["seq"], True, True, "本帧未看到人脸，继续按上一位置跟踪")
+        try:
+            face = face_track.parse_face_xyz(goal["raw"], camera_xyz, camera_rotation)
+        except ValueError as exc:
+            return self._track_ack(goal["seq"], False, self.tracking, str(exc))
+        with self.track_lock:
+            first = not self.tracking
+            self.tracking = True
+            self.track_face = face
+            self.track_stamp = time.time()
+            self.track_seq = goal["seq"]
+            self.track_lost = False
+            self.track_source = "vision"
+            if goal.get("hold_distance_mm") is not None:
+                self.track_hold_m = float(goal["hold_distance_mm"]) / 1000.0
+            elif first or self.track_hold_m is None:
+                if joints is not None:
+                    self.track_hold_m = self.tracker.observe(joints, face)["range_m"]
+        if not self.marker_dragging:
+            self._set_face_marker(face)
+        if first:
+            self.get_logger().info(
+                "开始人脸跟踪，序号 %d，人脸 mm：%.1f %.1f %.1f"
+                % (goal["seq"], face[0] * 1000.0, face[1] * 1000.0, face[2] * 1000.0)
+            )
+        extra = {}
+        if joints is not None:
+            info = self.tracker.observe(joints, face)
+            extra = {
+                "face_in_fov": 1 if info["in_fov"] else 0,
+                "look_err_deg": round(math.degrees(info["look_rad"]), 2),
+            }
+        return self._track_ack(goal["seq"], True, True, "已接收跟踪目标", extra)
+
+    def track_cycle(self):
+        if self.tracker is None:
+            return
+        with self.track_lock:
+            active = self.tracking
+            face = None if self.track_face is None else list(self.track_face)
+            stamp = self.track_stamp
+            hold = self.track_hold_m
+            lost = self.track_lost
+            source = self.track_source
+        if not active or face is None:
+            return
+        age = time.time() - stamp
+        if source != "marker":
+            if age > self.track_hold_timeout:
+                self.stop_tracking("超过 %.2f 秒没有新的人脸位置" % self.track_hold_timeout)
+                with self.track_lock:
+                    self.track_lost = True
+                return
+            if age > self.track_timeout:
+                lost = True
+        joints, error = self._track_joints()
+        if joints is None:
+            return
+        nxt, info = self.tracker.step(joints, face, hold, self.track_period)
+        with self.track_lock:
+            self.track_info = info
+            self.track_lost = lost or (not info["in_fov"])
+        if not info.get("moved"):
+            return
+        try:
+            self._send_track_joints(nxt)
+        except Exception as exc:
+            self.get_logger().error("跟踪下发失败：%s" % exc)
+
+    def _send_track_joints(self, joints):
+        centi, error = self.encode_goal(joints)
+        if error:
+            raise RuntimeError(error)
+        if self.dry_run:
+            self._log_track_motion(centi)
+            self._nudge_model(joints)
+            return
+        blocked = self.motion_blocked()
+        if blocked:
+            raise RuntimeError(blocked[1])
+        if not self.track_auto:
+            if not self.switch_auto():
+                raise RuntimeError("跟踪前没有切到自主模式")
+            self.track_auto = True
+        self._send_axes(centi)
+        self.command_centi = list(centi)
+        self.motion_state = 2
+
+    def _nudge_model(self, joints):
+        if self.model_traj_pub is None:
+            return
+        with self.shown_lock:
+            start = list(self.shown_joints)
+        trajectory = JointTrajectory()
+        trajectory.header.stamp = self.get_clock().now().to_msg()
+        trajectory.joint_names = list(JOINTS)
+        first = JointTrajectoryPoint()
+        first.positions = start
+        first.time_from_start = Duration(seconds=0.0).to_msg()
+        second = JointTrajectoryPoint()
+        second.positions = [float(v) for v in joints]
+        second.time_from_start = Duration(seconds=max(self.track_period, 0.04)).to_msg()
+        trajectory.points = [first, second]
+        self.model_traj_pub.publish(trajectory)
+
     def on_vision_goal(self, goal):
+        if goal.get("kind") in ("track", "track_stop"):
+            return self.on_vision_track(goal)
+        if goal.get("execute"):
+            self.stop_tracking("收到点到点目标")
         if not goal["execute"]:
             return self._vision_result(goal, True, False, [], "已缓存，未运动")
         if goal["seq"] == self.vision_seq:
@@ -1126,10 +1585,11 @@ class PosePlanner(Node):
             )
             response = self.plan_and_maybe_send(pose, True, goal["joint_deg"])
         else:
+            kind = "回零" if goal.get("home") else "位置"
             self.get_logger().info(
-                "视觉序号 %d 位置 mm：%.1f, %.1f, %.1f  姿态 roll pitch yaw(度)：%.2f, %.2f, %.2f"
+                "视觉序号 %d %s mm：%.1f, %.1f, %.1f  姿态 roll pitch yaw(度)：%.2f, %.2f, %.2f"
                 % (
-                    goal["seq"], goal["x_mm"], goal["y_mm"], goal["z_mm"],
+                    goal["seq"], kind, goal["x_mm"], goal["y_mm"], goal["z_mm"],
                     goal["roll"], goal["pitch"], goal["yaw"],
                 )
             )
@@ -1583,6 +2043,18 @@ class PosePlanner(Node):
     def _log_motion(self, centi):
         mode = can_codec.mode_frame(can_codec.MODE_AUTO)
         self.get_logger().info("TX 0x110  %s  控制模式 自主" % can_codec.hex_bytes(mode))
+        for axis, value in enumerate(centi):
+            frame = can_codec.position_frame(axis, value, enable=True)
+            self.get_logger().info(
+                "TX 0x210  %s  轴%d = %.2f°" % (can_codec.hex_bytes(frame), axis + 1, value / 100.0)
+            )
+
+    def _log_track_motion(self, centi):
+        if not self.track_auto:
+            self.get_logger().info("dry_run：下面是本应发出的 CAN 指令，未真正发送。")
+            mode = can_codec.mode_frame(can_codec.MODE_AUTO)
+            self.get_logger().info("TX 0x110  %s  控制模式 自主" % can_codec.hex_bytes(mode))
+            self.track_auto = True
         for axis, value in enumerate(centi):
             frame = can_codec.position_frame(axis, value, enable=True)
             self.get_logger().info(

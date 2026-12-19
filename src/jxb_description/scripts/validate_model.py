@@ -65,7 +65,7 @@ def main():
         fail("机器人名字应为 jxb，实际是 {0}".format(root.attrib.get("name")))
 
     links = {link.attrib["name"] for link in root.findall("link")}
-    for name in ["world", "base_link", "tool0"] + ["link{0}".format(i) for i in range(1, 7)]:
+    for name in ["world", "base_link", "tool0", "camera_link"] + ["link{0}".format(i) for i in range(1, 7)]:
         if name not in links:
             fail("缺少连杆 {0}".format(name))
 
@@ -85,6 +85,8 @@ def main():
 
     if "tool0_fixed" not in joints or "base_fixed" not in joints:
         fail("缺少 base_fixed 或 tool0_fixed")
+    if "camera_fixed" not in joints:
+        fail("缺少 camera_fixed")
 
     hardware = root.find("ros2_control")
     if hardware is None:
@@ -136,6 +138,8 @@ def main():
             joint.attrib["name"], axis, limit.attrib.get("lower"), limit.attrib.get("upper")))
     print("全零姿态 tool0 位置 (米): x={0:.4f}  y={1:.4f}  z={2:.4f}".format(*position))
     print("末端坐标系: tool0")
+    camera_xyz, _camera_rpy = origin_of(joints["camera_fixed"])
+    print("相机相对轴 6 (米): x={0:.4f}  y={1:.4f}  z={2:.4f}".format(*camera_xyz))
 
 
 if __name__ == "__main__":

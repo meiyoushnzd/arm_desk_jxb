@@ -72,6 +72,11 @@ ros2 run jxb_can plan_pose.py -- 0.30 0.00 0.25 0 90 0
 # 只规划、不打开 CAN
 ros2 launch jxb_can can_plan.launch.py dry_run:=true
 
+# 没有视觉模块时自测人脸跟踪
+ros2 run jxb_can track_self_test.py -- --offline
+ros2 launch jxb_can can_plan.launch.py dry_run:=true use_rviz:=true payload:=false
+ros2 run jxb_can track_self_test.py -- --socket
+
 # 没有图形界面
 ros2 launch jxb_gazebo gazebo.launch.py gui:=false use_rviz:=false
 ```

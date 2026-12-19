@@ -40,6 +40,7 @@
   <material name="color_link5"><color rgba="0.88 0.39 0.21 1"/></material>
   <material name="color_link6"><color rgba="0.68 0.72 0.76 1"/></material>
   <material name="color_payload"><color rgba="0.29 0.33 0.39 1"/></material>
+  <material name="color_camera"><color rgba="0.15 0.15 0.18 1"/></material>
 
   <!-- Empty root. KDL rejects a root link that carries inertia. -->
   <link name="world"/>
@@ -205,5 +206,41 @@
     <parent link="link6"/>
     <child link="tool0"/>
     <origin xyz="0 0 0" rpy="0 0 0"/>
+  </joint>
+
+  <!--
+    相机固连在轴 6 上。不带载时装在轴 6 上方，带载时装在显示器上方。
+    camera_link 与 tool0 同向：+X 是光轴，+Y 朝左，+Z 朝上。
+  -->
+  <xacro:unless value="$(arg payload)">
+    <xacro:property name="camera_xyz" value="${camera_bare_xyz}"/>
+  </xacro:unless>
+  <xacro:if value="$(arg payload)">
+    <xacro:property name="camera_xyz" value="${camera_payload_xyz}"/>
+  </xacro:if>
+  <link name="camera_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.024 0.024 0.018"/>
+      </geometry>
+      <material name="color_camera"/>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <box size="0.024 0.024 0.018"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <mass value="0.03"/>
+      <inertia ixx="1e-5" ixy="0" ixz="0" iyy="1e-5" iyz="0" izz="1e-5"/>
+    </inertial>
+  </link>
+  <joint name="camera_fixed" type="fixed">
+    <parent link="link6"/>
+    <child link="camera_link"/>
+    <origin xyz="${camera_xyz}" rpy="${camera_rpy}"/>
   </joint>
 </robot>

@@ -10,9 +10,13 @@
 
   ros2 run jxb_can move_tool.py -- --x 300 --y 0 --z 500 --roll 0 --pitch 15 --yaw 0
 
+回到零位。末端 mm 25.7 0.1 409，姿态(度) 0.04 0.14 -0.01：
+
+  ros2 run jxb_can move_tool.py -- --home
+
 只检查这条报文、不驱动：
 
-  ros2 run jxb_can move_tool.py -- --dy 40 --no-send
+  ros2 run jxb_can move_tool.py -- --home --no-send
 """
 from __future__ import print_function
 
@@ -38,6 +42,7 @@ def parse_args(argv):
     parser.add_argument("--roll", type=float, default=None, help="绝对滚转，度")
     parser.add_argument("--pitch", type=float, default=None, help="绝对俯仰，度")
     parser.add_argument("--yaw", type=float, default=None, help="绝对偏航，度")
+    parser.add_argument("--home", action="store_true", help="回到零位。规划节点使用固定末端，不用再给坐标")
     parser.add_argument("--seq", type=int, default=None, help="目标序号。省略时用当前时间，避免和上一条重复")
     parser.add_argument("--no-send", action="store_true", help="只发给规划节点检查，不驱动")
     parser.add_argument("--timeout", type=float, default=30.0, help="等待状态和规划结果的秒数")
@@ -49,16 +54,21 @@ def build_goal(args):
     absolute_names = ("x", "y", "z", "roll", "pitch", "yaw")
     delta = {name: getattr(args, name) for name in delta_names if getattr(args, name) is not None}
     absolute = {name: getattr(args, name) for name in absolute_names if getattr(args, name) is not None}
+    if args.home and (delta or absolute):
+        raise RuntimeError("回零不要和增量或绝对位置一起给")
     if delta and absolute:
         raise RuntimeError("增量和绝对位置不要同时给")
-    if not delta and not absolute:
-        raise RuntimeError("要给增量（如 --dy 40）或完整绝对位置（--x --y --z --roll --pitch --yaw）")
+    if not args.home and not delta and not absolute:
+        raise RuntimeError("要给增量（如 --dy 40）、完整绝对位置，或 --home")
     seq = args.seq
     if seq is None:
         seq = int(time.time() * 1000) % 2147483647
     if seq < 0 or seq > 2147483647:
         raise RuntimeError("seq 要在 0 到 2147483647 之间")
     goal = {"seq": seq, "execute": 0 if args.no_send else 1}
+    if args.home:
+        goal["home"] = 1
+        return goal, False
     if delta:
         fields = {
             "dx": "dx_mm",
@@ -171,7 +181,9 @@ def main(argv):
             "当前 mm: %.1f %.1f %.1f  姿态(度): %.2f %.2f %.2f"
             % (state["x_mm"], state["y_mm"], state["z_mm"], state["roll"], state["pitch"], state["yaw"])
         )
-        if relative:
+        if goal.get("home") == 1:
+            print("回零 mm: 25.7 0.1 409.0  姿态(度): 0.04 0.14 -0.01")
+        elif relative:
             print(
                 "沿轴6移动 mm: %.1f %.1f %.1f  姿态(度): %.2f %.2f %.2f"
                 % (
