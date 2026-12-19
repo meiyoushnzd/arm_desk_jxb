@@ -76,6 +76,9 @@ ros2 launch jxb_can can_plan.launch.py dry_run:=true
 ros2 run jxb_can track_self_test.py -- --offline
 ros2 launch jxb_can can_plan.launch.py dry_run:=true use_rviz:=true payload:=false
 ros2 run jxb_can track_self_test.py -- --socket
+# 完整步骤见 docs/13-视觉跟随测试.md
+# 没有 RViz 时用键盘移动假人脸
+ros2 run jxb_can fake_face_keys.py
 
 # 没有图形界面
 ros2 launch jxb_gazebo gazebo.launch.py gui:=false use_rviz:=false
